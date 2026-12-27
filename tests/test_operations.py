@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
+from conftest import set_clock
 from solve import DAYS, clock, fmt
 
 MON, TUE, WED = "2026-12-14", "2026-12-15", "2026-12-16"
@@ -84,6 +85,11 @@ class App:
         assert r.status_code == 200, r.text
         return r.json()
 
+    def at(self, now):
+        """Time passes, and the page asks again."""
+        set_clock(now)
+        return self.state()
+
     def want(self, name, /, **changes):
         old = next(w for w in self.state()["desiderata"] if w["name"] == name)
         return self.post("desiderata", name=name, event={**old, **changes})
@@ -103,8 +109,9 @@ class App:
 def start(monkeypatch, folder, text=WEEK, now=f"{MON} 00:00"):
     app = App(folder)
     app.desiderata.write_text(text)
-    for key, value in {"desiderata": app.desiderata, "live": app.live, "simulated": clock(now), "report": []}.items():
+    for key, value in {"desiderata": app.desiderata, "live": app.live, "report": []}.items():
         monkeypatch.setitem(server.S, key, value)
+    set_clock(now)
     app.http.post("/api/reset")
     server.undo_stack.clear()
     server.redo_stack.clear()
@@ -162,7 +169,7 @@ def random_operation(rnd, state):
     by = rnd.choice([-120, -30, 30, 240, DAY])
     at = fmt(now + rnd.randrange(-120, rnd.choice([4, 4, 40]) * DAY, 5))
     new = f"new{rnd.randrange(1000)}"
-    kind = rnd.choice(["end", "end", "move", "move", "miss", "cancel", "unpin", "unpin", "pin", "now", "now", "want", "rename", "delete", "weekly",
+    kind = rnd.choice(["end", "end", "move", "move", "miss", "cancel", "unpin", "unpin", "pin", "want", "rename", "delete", "weekly",
                        "exact", "near", "near", "reset"])
     if kind == "end":
         return "edit", {"id": e["id"], "end": fmt(t + rnd.choice([-15, 15, 30, 60]))}, {e["name"]}
@@ -174,8 +181,6 @@ def random_operation(rnd, state):
         return "edit", {"id": e["id"], "cancelled": True}, {e["name"]}
     if kind in ("pin", "unpin"):
         return "edit", {"id": e["id"], "pinned": kind == "pin"}, {e["name"]}
-    if kind == "now":
-        return "now", {"now": fmt(now + rnd.choice([60, 300, DAY]))}, set()
     if kind == "want":
         change = rnd.choice([{"before": 30}, {"after": 45}, {"minutes": w["minutes"] + 30}, {"minutes": 5},
                              {"fixed": True, "priority": None}, {"fixed": False, "priority": rnd.randint(1, 100), "slide": 120}])
@@ -193,45 +198,43 @@ def random_operation(rnd, state):
 
 @pytest.mark.parametrize("seed", range(20))
 def test_any_sequence_of_operations_is_all_or_nothing_and_can_be_undone(app, seed):
-    rnd = random.Random(seed)
-    history = [app.everything()]
-    for _ in range(12):
-        before, state = app.everything(), app.state()
+    rnd, now = random.Random(seed), clock(f"{MON} 00:00")
+    recorded = []  # the files as they were before each operation that changed them
+    for _ in range(14):
+        if rnd.random() < 0.3:
+            now += rnd.choice([60, 300, DAY])
+        state = app.at(fmt(now))
+        before = app.everything()
         path, body, about = random_operation(rnd, state)
         r = app.post(path, **body)
         assert r.status_code < 500, (path, body)
-        after = app.everything()
-        for text in after[0]:
+        files = app.files()
+        for text in files:
             tomllib.loads(text.decode())
+        after = app.everything()
         if r.status_code != 200:
             assert isinstance(r.json()["detail"], str)
             assert (after, app.state()) == (before, state), (path, body)
             continue
-        then = min(clock(state["now"]), clock(after[1]["now"]))
-        was, now_is = past(before[1], then), past(after[1], clock(after[1]["now"]))
+        was, now_is = past(before[1], now), past(after[1], now)
         kept = {id: x for id, x in was.items() if id.split("@")[0] not in about}
         assert kept == {id: now_is.get(id) for id in kept}, (path, body)
-        if after[0] == before[0] and after[1]["now"] == before[1]["now"]:
-            history[-1] = after
+        if files == before[0]:
             continue
-        history.append(after)
+        recorded.append(before[0])
         if rnd.random() < 0.25:  # change your mind, then carry on
             app.do("undo")
-            history.pop()
-            assert app.everything() == history[-1]
-    app.do("now", now=fmt(clock(app.state()["now"]) + 5))  # so there's nothing left to redo
-    history.append(app.everything())
-    for step, moments in [("undo", history[::-1]), ("redo", history)]:
-        seen = [app.everything()]
-        for _ in range(50):  # more than there can be
-            r = app.post(step)
-            if r.status_code != 200:
-                break
-            now = app.everything()
-            if where(now) != where(seen[-1]):
-                seen.append(now)
-        assert r.status_code == 400
-        assert [where(m) for m in seen] == [where(m) for m in moments]
+            assert app.files() == recorded.pop()
+            assert app.everything() == before
+    recorded.append(app.files())
+    app.do("desiderata", name=None, event={**PIANO, "name": "last"})  # so there's nothing left to redo
+    app.at(fmt(now + 60))  # which undoing leaves alone
+    recorded.append(app.files())
+    for step, moments in [("undo", recorded[-2::-1]), ("redo", recorded[1:])]:
+        for files in moments:
+            assert app.do(step)["now"] == fmt(now + 60)
+            assert app.files() == files
+        assert app.post(step).status_code == 400
 
 
 def where(moment):
@@ -260,7 +263,6 @@ OPERATIONS = {  # each done at Monday 17:00, when work is over and judo has begu
     "add an exact one-off": lambda app: app.add(EXACT),
     "add a one-off as near as possible": lambda app: app.add(NEAR, when=[f"{TUE} 09:00"]),
     "delete": lambda app: app.post("desiderata", name="call", event=None),
-    "next event": lambda app: app.post("now", now=f"{MON} 22:00"),
     "start over": lambda app: app.post("reset"),
 }
 
@@ -268,7 +270,7 @@ OPERATIONS = {  # each done at Monday 17:00, when work is over and judo has begu
 @pytest.fixture
 def monday(app):
     """A plan that has already been changed by hand, so that each operation below has something to change."""
-    app.do("now", now=f"{MON} 17:00")
+    app.at(f"{MON} 17:00")
     app.do("edit", id="work@2026-12-14", happened=False)
     app.do("edit", id=f"judo@{WED}", start=f"{WED} 18:00", end=f"{WED} 19:30")
     app.do("edit", id=f"judo@{WED}", pinned=True)
@@ -295,14 +297,6 @@ def test_undo_and_redo_bring_back_everything_the_page_shows(monday, kind):
     assert monday.everything() == after
 
 
-def test_undo_goes_back_to_the_simulated_time_from_the_real_clock(app):
-    before = app.everything()
-    s = app.do("now", now=None)
-    assert s["simulated"] is False
-    app.do("undo")
-    assert app.everything() == before
-
-
 @pytest.mark.parametrize("kind", ["change an event", "rename", "add", "add an exact one-off", "delete"])
 @pytest.mark.parametrize("step", ["undo", "redo"])
 def test_undo_and_redo_never_overwrite_a_hand_edit(monday, kind, step):
@@ -323,8 +317,8 @@ def test_undo_and_redo_never_overwrite_a_hand_edit(monday, kind, step):
 # ---- What the pages read
 
 def test_the_state_has_what_both_pages_need(app):
-    s = app.do("now", now=f"{MON} 16:45")  # as when judo is made current
-    assert (s["now"], s["simulated"], s["undo"], s["redo"]) == (f"{MON} 16:45", True, "change current event", None)
+    s = app.at(f"{MON} 16:45")
+    assert (s["now"], s["undo"], s["redo"]) == (f"{MON} 16:45", None, None)
     for e in s["entries"]:
         assert e["id"] == f"{e['name']}@{e['id'].split('@')[1]}"
         assert {"happened", "pinned"} <= e.keys()
@@ -353,20 +347,20 @@ FIELDS = {"name", "when", "minutes", "min_minutes", "slide", "priority", "fixed"
 
 
 def test_a_moved_event_says_what_was_wanted(app):
-    app.do("now", now=f"{MON} 16:00")
+    app.at(f"{MON} 16:00")
     judo = entry(app.do("edit", id=f"work@{MON}", end=f"{MON} 17:30"), JUDO)
     assert judo["changed"] and judo["start"] == f"{MON} 17:45"
     assert (judo["ideal"], judo["ideal_minutes"]) == (f"{MON} 16:45", 90)
 
 
 def test_an_event_that_doesnt_fit_is_listed_without_a_time(app):
-    app.do("now", now=f"{TUE} 19:30")
+    app.at(f"{TUE} 19:30")
     s = app.do("edit", id=f"call@{TUE}", end=f"{TUE} 21:00")  # covers chess
     assert "start" not in entry(s, f"chess@{TUE}") and entry(s, f"chess@{TUE}")["name"] == "chess"
 
 
 def test_a_missed_or_pinned_event_says_so(app):
-    app.do("now", now=f"{MON} 17:00")
+    app.at(f"{MON} 17:00")
     s = app.do("edit", id=f"work@{MON}", happened=False)
     assert entry(s, f"work@{MON}")["happened"] is False and entry(s, f"work@{MON}")["start"] == f"{MON} 08:00"
     s = app.do("edit", id=f"judo@{WED}", pinned=True)
@@ -400,8 +394,7 @@ BAD_FIELDS = {
     "no times": {"when": []},
 }
 BAD_DATES = {
-    "now, a word": ("now", {"now": "tomorrow"}),
-    "now, no such day": ("now", {"now": "2026-02-31 14:00"}),
+    "start, no such day": ("edit", {"id": f"judo@{WED}", "start": "2026-02-31 14:00", "end": f"{WED} 19:00"}),
     "start": ("edit", {"id": f"judo@{WED}", "start": "2026-12-16 25:00", "end": f"{WED} 19:00"}),
     "end": ("edit", {"id": JUDO, "end": "late"}),
     "end, only a date": ("edit", {"id": JUDO, "end": TUE}),  # taken as midnight, and written without a time
@@ -410,7 +403,7 @@ BAD_DATES = {
 
 @pytest.fixture
 def evening(app):
-    app.do("now", now=f"{MON} 17:00")
+    app.at(f"{MON} 17:00")
     return app
 
 
@@ -475,7 +468,7 @@ LATER_EDITS = [
 
 
 def test_undoing_a_skip_gives_the_slot_back(app):
-    app.do("now", now=f"{MON} 12:00")
+    app.at(f"{MON} 12:00")
     app.do("edit", id=JUDO, happened=False)
     app.do("undo")
     app.want("tidying", priority=25)
@@ -484,7 +477,7 @@ def test_undoing_a_skip_gives_the_slot_back(app):
 
 @pytest.mark.parametrize("now", [f"{MON} 12:00", f"{MON} 17:00"], ids=["skipped", "missed"])
 def test_a_skipped_or_missed_event_never_returns_to_its_slot(app, now):
-    app.do("now", now=now)
+    app.at(now)
     slot = span(entry(app.state(), JUDO))
     judo = entry(app.do("edit", id=JUDO, happened=False), JUDO)
     assert not overlap(span(judo), slot), "even the first plan"
@@ -499,17 +492,17 @@ def test_a_skipped_or_missed_event_never_returns_to_its_slot(app, now):
 @pytest.mark.parametrize("now", [f"{MON} 12:00", f"{MON} 17:00"], ids=["coming up", "started"])
 @pytest.mark.parametrize("id", [JUDO, f"work@{MON}"], ids=["can move", "never moves"])
 def test_a_cancelled_event_is_not_planned_again(app, id, now):
-    app.do("now", now=now)
+    app.at(now)
     slot = span(entry(app.state(), id))
     app.do("edit", id=id, cancelled=True)
-    for later in [lambda app: app.want("tidying", priority=25), lambda app: app.add(PIANO), lambda app: app.do("now", now=f"{TUE} 12:00")]:
+    for later in [lambda app: app.want("tidying", priority=25), lambda app: app.add(PIANO), lambda app: app.at(f"{TUE} 12:00")]:
         later(app)
         e = entry(app.state(), id)
         assert not e["happened"] and span(e) == slot
 
 
 def test_a_cancelled_event_frees_its_time_and_only_that_day(app):
-    app.do("now", now=f"{MON} 12:00")
+    app.at(f"{MON} 12:00")
     app.do("edit", id=JUDO, cancelled=True)
     app.add(NEAR)
     assert entry(app.state(), f"errand@{MON}")["start"] == f"{MON} 17:00"
@@ -518,7 +511,7 @@ def test_a_cancelled_event_frees_its_time_and_only_that_day(app):
 
 @pytest.mark.parametrize("bring_back", [{"happened": True}, {"start": f"{MON} 18:00", "end": f"{MON} 19:30"}], ids=["put back", "dragged"])
 def test_a_cancelled_event_can_be_brought_back(app, bring_back):
-    app.do("now", now=f"{MON} 12:00")
+    app.at(f"{MON} 12:00")
     app.do("edit", id=JUDO, cancelled=True)
     judo = entry(app.do("edit", id=JUDO, **bring_back), JUDO)
     assert judo["happened"] and judo["start"] == bring_back.get("start", f"{MON} 16:45")
@@ -527,10 +520,10 @@ def test_a_cancelled_event_can_be_brought_back(app, bring_back):
 
 
 def test_a_cancelled_one_off_is_done_with(app):
-    app.do("now", now=f"{MON} 16:55")
+    app.at(f"{MON} 16:55")
     app.do("edit", id=JUDO, cancelled=True)
     app.add(NEAR)
-    app.do("now", now=f"{MON} 17:10")
+    app.at(f"{MON} 17:10")
     s = app.do("edit", id=f"errand@{MON}", cancelled=True)
     assert "errand" not in [w["name"] for w in s["desiderata"]]
     assert app.add(NEAR, when=[f"{WED} 12:00"]).status_code == 200  # so its name is free
@@ -545,7 +538,7 @@ def planned_until(state):
 def test_the_plan_always_reaches_two_weeks_ahead(app):
     for days in [1, 2, 3, 10, 30]:
         now = clock(f"{MON} 12:00") + days * DAY
-        app.do("now", now=fmt(now))
+        app.at(fmt(now))
         s = app.state()
         assert planned_until(s) >= now + 13 * DAY
         nights = {e["start"] for e in s["entries"] if e["name"] == "sleep"}
@@ -556,7 +549,7 @@ def test_a_one_off_added_far_ahead_is_there_on_its_day(app):
     far = "2027-01-06"
     app.add(EXACT, when=[f"{far} 14:00"])
     for now in [f"{far} 13:00", f"{far} 14:30", f"{far} 20:00"]:
-        app.do("now", now=now)
+        app.at(now)
         assert entry(app.state(), f"dentist@{far}")["start"] == f"{far} 14:00"
 
 
@@ -564,7 +557,7 @@ def test_a_one_off_added_far_ahead_is_there_on_its_day(app):
                                    {**NEAR, "name": "judo"}, {**EXACT, "when": ["2026-12-01 14:00"]}],
                          ids=["exact", "near", "over judo", "no room", "name taken", "past"])
 def test_a_preview_is_what_adding_does_and_changes_nothing(app, event):
-    app.do("now", now=f"{MON} 16:00")
+    app.at(f"{MON} 16:00")
     app.do("edit", id=f"judo@{WED}", cancelled=True)
     app.do("undo")  # so there's something to undo and something to redo
     before, state = app.files(), app.state()
@@ -578,18 +571,17 @@ def test_a_preview_is_what_adding_does_and_changes_nothing(app, event):
 
 def test_reading_isnt_an_operation(app):
     """However far the plan is extended by a read, what's behind, pins, misses and the undo history stay."""
-    app.do("now", now=f"{MON} 17:00")
+    app.at(f"{MON} 17:00")
     app.do("edit", id=JUDO, end=f"{MON} 18:45")
     app.do("edit", id=f"work@{MON}", happened=False)
     app.do("edit", id="tidying@2026-12-26", start="2026-12-27 12:00", end="2026-12-27 15:00")
     app.do("edit", id="tidying@2026-12-26", pinned=True)
-    app.do("now", now=f"{TUE} 09:00")
-    app.do("now", now="2026-12-18 12:00")
-    app.do("undo")
+    app.at(f"{TUE} 09:00")
+    app.at("2026-12-18 12:00")
     app.do("undo")
     s = app.do("redo")
     first = app.state()
-    assert (first["undo"], first["redo"]) == (s["undo"], s["redo"]) == ("change current event",) * 2
+    assert (first["undo"], first["redo"]) == (s["undo"], s["redo"]) == ("pin tidying", None)
     for id, e in {e["id"]: e for e in s["entries"]}.items():
         if e.get("pinned") or not e["happened"] or e.get("started"):
             assert entry(first, id) == e
@@ -608,13 +600,13 @@ def assert_still_coming_or_listed(state, name):
 
 def test_start_over_keeps_a_one_off_still_to_come(app):
     app.add(NEAR, minutes=600, min_minutes=600)  # wanted Monday 17:00: only the weekend has room
-    s = app.do("now", now=f"{TUE} 12:00")
+    s = app.at(f"{TUE} 12:00")
     assert_still_coming_or_listed(s, "errand")
     assert_still_coming_or_listed(app.do("reset"), "errand")
 
 
 def test_start_over_never_plans_a_pending_one_off_in_the_past(app):
-    app.do("now", now=f"{TUE} 17:05")
+    app.at(f"{TUE} 17:05")
     app.add(NEAR, when=[f"{TUE} 17:05"])
     assert_still_coming_or_listed(app.state(), "errand")
     assert_still_coming_or_listed(app.do("reset"), "errand")
@@ -636,7 +628,7 @@ def test_start_over_keeps_an_added_event_where_you_moved_it(app, event, pin):
     app.do("edit", id=id, start="2026-12-17 17:00", end="2026-12-17 17:45")
     if pin:
         app.do("edit", id=id, pinned=True)
-    app.do("now", now=f"{WED} 12:00")
+    app.at(f"{WED} 12:00")
     before = entry(app.state(), id)
     assert entry(app.do("reset"), id) == before and before["start"] == "2026-12-17 17:00"
     app.want("tidying", priority=25)
@@ -685,7 +677,7 @@ def test_after_moving_an_added_event_its_card_changes_only_what_you_change(app, 
 def test_after_moving_an_added_event_making_it_exact_keeps_it_there(app):
     app.add(NEAR, when=[f"{TUE} 19:00"])
     app.do("edit", id=f"errand@{TUE}", start=f"{WED} 19:00", end=f"{WED} 19:30")
-    app.do("now", now=f"{WED} 12:00")  # what the file says is past by now
+    app.at(f"{WED} 12:00")  # what the file says is past by now
     assert app.want("errand", fixed=True, priority=None, slide=0).status_code == 200
     errand = next(e for e in app.state()["entries"] if e["name"] == "errand")
     assert (errand["start"], errand["end"], errand["fixed"]) == (f"{WED} 19:00", f"{WED} 19:30", True)
@@ -713,10 +705,11 @@ def test_an_added_event_far_ahead_can_be_changed(app, kind, what):
     assert holds(entry(app.do("edit", id=id, **change), id))
     app.want("tidying", priority=25)  # and it isn't forgotten by later plans
     assert holds(entry(app.state(), id))
-    app.do("now", now="2027-01-10 12:00")
+    app.at("2027-01-10 12:00")
     assert holds(entry(app.state(), id))
-    for _ in range(3):
+    for _ in range(2):
         app.do("undo")
+    app.at(f"{MON} 00:00")
     assert app.everything() == before
 
 
@@ -784,7 +777,7 @@ def test_a_hand_written_name_works(monkeypatch, tmp_path, name):
     ids=["began later than planned", "hasn't begun yet"])
 def test_correcting_a_one_off_keeps_the_event_it_overlaps(app, now):
     app.add(EXACT, name="drinks", when=[f"{TUE} 19:00"])
-    app.do("now", now=now)
+    app.at(now)
     s = app.do("edit", id=f"drinks@{TUE}", start=f"{TUE} 19:30", end=f"{TUE} 20:30")
     assert entry(s, f"drinks@{TUE}")["start"] == f"{TUE} 19:30"
     chess = entry(s, f"chess@{TUE}")
@@ -803,7 +796,7 @@ def test_an_event_pinned_over_work_leaves_the_rest_of_work(app, at):
     s = app.do("edit", id=f"judo@{WED}", start=fmt(s0), end=fmt(s0 + 90))
     work = entry(s, f"work@{TUE}")
     assert entry(s, f"judo@{WED}")["start"] == f"{TUE} {at}" and (work.get("start"), work.get("end")) == WORK
-    app.do("now", now=fmt(s0 + 5))  # and it stays there once the dragged event has begun
+    app.at(fmt(s0 + 5))  # and it stays there once the dragged event has begun
     app.want("tidying", priority=25)
     work = entry(app.state(), f"work@{TUE}")
     assert (work.get("start"), work.get("end")) == WORK
@@ -818,14 +811,14 @@ def test_an_event_pinned_over_all_of_another_replaces_it(app):
 # ---- The past
 
 def test_what_happened_stays_as_you_left_it(app):
-    app.do("now", now=f"{MON} 23:00")
+    app.at(f"{MON} 23:00")
     app.do("edit", id=f"work@{MON}", start=f"{MON} 09:10", end=f"{MON} 16:20")
     app.do("edit", id=JUDO, end=f"{MON} 18:40")
     app.do("edit", id=f"sleep@{MON}", start=f"{MON} 22:40", end=f"{TUE} 06:50")
     mine = past(app.state(), clock(f"{MON} 23:00"))
     assert mine[f"work@{MON}"] == (f"{MON} 09:10", f"{MON} 16:20")
     for now in [f"{TUE} 12:00", f"{WED} 12:00", "2026-12-25 12:00"]:
-        app.do("now", now=now)
+        app.at(now)
         assert app.want("work", when=["weekdays 10:00"], minutes=400, min_minutes=400).status_code == 200
         assert app.want("tidying", priority=25).status_code == 200
         app.do("edit", id="tidying@2026-12-26", happened=False)
@@ -835,7 +828,7 @@ def test_what_happened_stays_as_you_left_it(app):
 
 
 def test_deleting_or_changing_an_event_keeps_what_already_happened(app):
-    app.do("now", now=f"{TUE} 12:00")
+    app.at(f"{TUE} 12:00")
     assert app.want("judo", when=["Wed 12:15"]).status_code == 200
     assert entry(app.state(), JUDO)["start"] == f"{MON} 16:45"
     s = app.do("desiderata", name="judo", event=None)
@@ -849,7 +842,7 @@ def test_deleting_an_event_takes_its_pins_off_the_plan(app):
 
 
 def test_reusing_a_deleted_events_name_keeps_its_record(app):
-    app.do("now", now=f"{TUE} 23:00")
+    app.at(f"{TUE} 23:00")
     app.do("desiderata", name="chess", event=None)
     app.want("call", name="chess")  # refusing would do too
     shown = [(e["start"], e["end"]) for e in app.state()["entries"] if "start" in e]

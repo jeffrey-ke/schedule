@@ -2,9 +2,9 @@
 // No files, no clock, no network. The state it's given is never changed: a refused operation hands the same one back.
 //
 //   state: { desiderata, live, backup: the text of each file (live and backup: null if there is none),
-//            simulated: minutes or null, report: [...], undo: [...], redo: [...] }     It can be saved as JSON.
-//   now:   the real clock, in minutes (plan.js: clock)
-import { DAY, DAYS, Mistake, clock, dateOf, dayNumber, dayOf, dayText, expand, fmt, happened, kept, liveText, nameOf, normalize, thatDay,
+//            report: [...], undo: [...], redo: [...] }     It can be saved as JSON.
+//   now:   the real clock, in minutes (plan.js: clock). It alone decides what's history and what's still to come
+import { DAY, DAYS, Mistake, begun, clock, dateOf, dayNumber, dayOf, dayText, expand, fmt, happened, kept, liveText, nameOf, normalize, thatDay,
          solve } from "./plan.js";
 import { add, change, parse, without } from "./text.js";
 
@@ -18,14 +18,14 @@ const orRefuse = (status, prefix, f) => {
   try { return f(); } catch (e) { throw e instanceof Mistake ? new Refusal(status, `${prefix}${e.message}`) : e; }
 };
 
-export const START = { desiderata: "", live: null, backup: null, simulated: null, report: [], undo: [], redo: [] };
+export const START = { desiderata: "", live: null, backup: null, report: [], undo: [], redo: [] };
 
 export function operate(state, path, body, { now, solver }) {
   try {
     const operation = OPERATIONS[path] ?? refuse(404, "There's no such page.");
     if (!state.desiderata && path !== "/api/open") refuse(404, "There's no schedule here yet.");
-    const app = { ...state, clock: now, solver };  // each operation puts new values in this copy
-    const reply = operation(app, body ?? {}), { clock: _, solver: __, ...after } = app;
+    const app = { ...state, now, solver };  // each operation puts new values in this copy
+    const reply = operation(app, body ?? {}), { now: _, solver: __, ...after } = app;
     return { state: after, status: 200, body: reply };
   } catch (e) {
     if (e instanceof Refusal) return { state, status: e.status, body: { detail: e.message } };
@@ -35,15 +35,14 @@ export function operate(state, path, body, { now, solver }) {
 
 // ---- The state
 
-const currentNow = app => app.simulated ?? app.clock;  // the simulated time if one is set, else the real clock
-const snapshot = app => ({ live: app.live ?? "", simulated: app.simulated, report: app.report });
+const snapshot = app => ({ live: app.live ?? "", report: app.report });
 const started = (e, now) => "start" in e && clock(e.start) <= now;
 
 // Record a finished operation so it can be undone. One that changed nothing isn't recorded.
 // desiderata: the file's [new text, old text], if the operation changed it.
 function done(app, label, before, desiderata) {
   const after = snapshot(app);
-  if (desiderata || before.live !== after.live || before.simulated !== after.simulated) {
+  if (desiderata || before.live !== after.live) {
     app.undo = [...app.undo, { label, before: desiderata ? { ...before, desiderata } : before }];
     app.redo = [];
   }
@@ -62,7 +61,7 @@ function step(app, from, to) {
   }
   app[from] = app[from].slice(0, -1);
   app[to] = [...app[to], { label, before: here }];
-  Object.assign(app, { live: before.live, simulated: before.simulated, report: before.report });
+  Object.assign(app, { live: before.live, report: before.report });
   return view(app);
 }
 
@@ -94,14 +93,14 @@ function resolve(app, live, now, desiderata = readDesiderata(app)) {
 // Plan the usual week again, from midnight, so what already started today is there too. One-offs still to come only
 // ever get one chance, so they're kept, with where you moved or pinned them, and planned from now on.
 function fresh(app) {
-  const now = currentNow(app), live = readLive(app), pending = [];
-  for (const e of readDesiderata(app).event.map(normalize)) {
+  const { now } = app, live = readLive(app), desiderata = readDesiderata(app), underWay = begun(desiderata, live, now), pending = [];
+  for (const e of desiderata.event.map(normalize)) {
     if (!e.once || over(e, live, now)) continue;
     const was = entryOf(e, live), yours = Object.fromEntries(["wanted_start", "wanted_end", "pinned"].filter(k => k in was).map(k => [k, was[k]]));
     if (!Object.keys(yours).length && (e.fixed || !("id" in was) && clock(e.when[0]) > now + HORIZON * DAY)) continue;  // its place is in the desiderata
-    if (was.pinned && kept(was, now)) {
+    if (was.pinned && kept(was, underWay)) {
       pending.push(was);
-    } else if (kept(was, now)) {  // under way
+    } else if (kept(was, underWay)) {
       pending.push({ ...was, not_before: fmt(clock(was.start) - e.before) });
     } else {
       const notBefore = was.not_before ?? "";
@@ -113,7 +112,7 @@ function fresh(app) {
 
 // Days pass without edits: plan the ones that have come within reach, leaving what's planned as it is. This isn't an operation.
 function extend(app) {
-  const now = currentNow(app), live = readLive(app), desiderata = readDesiderata(app);
+  const { now } = app, live = readLive(app), desiderata = readDesiderata(app);
   const known = new Set(live.map(e => e.id)), today = dayOf(now);
   const due = o => now < o.ideal && o.ideal <= now + HORIZON * DAY;
   if (expand(desiderata, today, today + HORIZON).every(o => !due(o) || known.has(o.id))) return;
@@ -152,7 +151,7 @@ function over(e, live, now) {
 const isOver = (ev, live, now) => { const e = normalize(ev); return e.once && over(e, live, now); };
 
 function view(app) {
-  const now = currentNow(app), live = readLive(app), desiderata = readDesiderata(app);
+  const { now } = app, live = readLive(app), desiderata = readDesiderata(app), underWay = begun(desiderata, live, now);
   const days = live.map(e => dateOf(e.id)).sort();
   const ideal = new Map((days.length ? expand(desiderata, dayNumber(days[0]), dayNumber(days.at(-1))) : []).map(o => [o.id, o]));
   const entries = live.map(e => {
@@ -160,7 +159,7 @@ function view(app) {
     const item = { id: e.id, name: nameOf(e.id), happened: happened(e), pinned: e.pinned ?? false, fixed: o?.fixed ?? false };
     if ("start" in e) {
       const s = clock(e.start), t = clock(e.end);
-      Object.assign(item, { start: e.start, end: e.end, started: s <= now, before: o?.before ?? 0, after: o?.after ?? 0 });
+      Object.assign(item, { start: e.start, end: e.end, started: underWay.has(e.id), before: o?.before ?? 0, after: o?.after ?? 0 });
       if (o) Object.assign(item, { ideal: fmt(o.ideal), ideal_minutes: o.dur, changed: s !== o.ideal || t - s !== o.dur });
     }
     return item;
@@ -175,7 +174,7 @@ function view(app) {
                      end: fmt(clock(e.when[0]) + e.dur), before: e.before, after: e.after, changed: false, unplanned: true });
     }
   }
-  return { now: fmt(now), simulated: app.simulated !== null, entries, report: app.report, desiderata: wants(current, live),
+  return { now: fmt(now), entries, report: app.report, desiderata: wants(current, live),
            undo: app.undo.at(-1)?.label ?? null, redo: app.redo.at(-1)?.label ?? null };
 }
 
@@ -214,7 +213,7 @@ const LIMITS = {
   after: "Travel time can be at most 1 day.",
   priority: "A priority is a number from 1 to 100.",
   when: "It needs at least one time.",
-  ...Object.fromEntries(["start", "end", "now"].map(k => [k, "A time must look like “2026-12-15 14:00”."])),
+  ...Object.fromEntries(["start", "end"].map(k => [k, "A time must look like “2026-12-15 14:00”."])),
 };
 
 // The request's own copy, with only the fields it may have.
@@ -232,7 +231,7 @@ function checkedChange(body) {  // name: which event, null to add one. event: wh
 // ---- Editing the schedule
 
 function edit(app, body) {
-  const req = checked(body, EDIT), live = readLive(app), now = currentNow(app), before = snapshot(app), name = nameOf(req.id);
+  const req = checked(body, EDIT), live = readLive(app), { now } = app, before = snapshot(app), name = nameOf(req.id);
   let e = live.find(x => x.id === req.id);
   if (!e) {  // a one-off further ahead than the solver plans has no entry until you change it
     const far = view(app).entries.find(x => x.id === req.id);
@@ -240,10 +239,11 @@ function edit(app, body) {
   }
   if (!e || !("start" in e)) refuse(404, `${req.id} isn't on the schedule`);
   const neverMoves = readDesiderata(app).event.map(normalize).some(x => x.name === name && x.fixed);  // unless it's unpinned that day
-  const begun = started(e, now), onAgain = () => { delete e.happened; delete e.cancelled; };
+  const started = clock(e.start) <= now, hasBegun = begun(readDesiderata(app), live, now).has(e.id);  // you may be on your way
+  const onAgain = () => { delete e.happened; delete e.cancelled; };
   let label;
   if (req.start !== null) {
-    if (!begun && clock(req.start) < now) refuse(400, "Can't move something into the past.");
+    if (!hasBegun && clock(req.start) < now) refuse(400, "Can't move something into the past.");
     if (clock(req.end ?? e.end) <= clock(req.start)) refuse(400, "It can't end before it starts.");
     Object.assign(e, { start: req.start, end: req.end ?? e.end });
     onAgain();
@@ -252,9 +252,9 @@ function edit(app, body) {
       Object.assign(e, { wanted_start: e.start, wanted_end: e.end });
       if (neverMoves && e.pinned !== false) e.pinned = true;  // what's pinned stays pinned where it's put
     }
-    label = !begun ? `move ${name}` : later ? `${name} starts later` : `${name} began at another time`;
+    label = hasBegun && !later ? `${name} began at another time` : started ? `${name} starts later` : `move ${name}`;
   } else if (req.end !== null) {
-    if (!begun) refuse(400, "It hasn't started yet: drag it to move it instead.");
+    if (!hasBegun) refuse(400, "It hasn't started yet: drag it to move it instead.");
     if (clock(req.end) <= clock(e.start)) refuse(400, "It can't end before it starts.");
     const by = clock(req.end) - clock(e.end);
     label = `${name} ${by >= 0 ? "+" : "−"}${Math.abs(by)} min`;
@@ -265,10 +265,10 @@ function edit(app, body) {
   } else if (req.happened === false) {  // didn't happen, or (coming up) do it later
     e.happened = false;
     delete e.cancelled;
-    label = begun ? `${name} didn't happen` : `do ${name} later`;
+    label = started ? `${name} didn't happen` : `do ${name} later`;
   } else if (req.happened === true) {
     onAgain();
-    label = begun ? `${name} happened` : `put ${name} back`;
+    label = started ? `${name} happened` : `put ${name} back`;
   } else if (req.pinned !== null) {
     e.pinned = req.pinned;
     if (!req.pinned && !neverMoves) delete e.pinned;  // it isn't on other days either
@@ -330,7 +330,7 @@ function check(w, others) {
 
 // Add, change or delete one event in desiderata.toml, leaving the rest of the file (and its comments) as it is, then re-plan.
 function changeDesiderata(app, body) {
-  const req = checkedChange(body), now = currentNow(app), before = snapshot(app), oldText = app.desiderata;
+  const req = checkedChange(body), { now } = app, before = snapshot(app), oldText = app.desiderata;
   let live = readLive(app), text = oldText, { event: events } = readDesiderata(app), label;
   const forget = name => live.filter(e => nameOf(e.id) !== name || started(e, now));  // but not what already happened
   if (req.name === null && req.event) {  // the name of a one-off that's over can be used again; live.toml keeps its record
@@ -440,7 +440,7 @@ function open(app, body) {
   if (!app.desiderata) refuse(400, "Open desiderata.toml too: that one has your rules.");
   const desiderata = readDesiderata(app);
   if (app.live === null) fresh(app);
-  else if (!texts.live) resolve(app, readLive(app), currentNow(app), desiderata);
+  else if (!texts.live) resolve(app, readLive(app), app.now, desiderata);
   else app.report = [];
   extend(app);
   if (!old) return view(app);  // the first one: there's nothing to go back to
@@ -458,13 +458,6 @@ const OPERATIONS = {
   "/api/edit": edit,
   "/api/desiderata": changeDesiderata,
   "/api/preview": (app, body) => changeDesiderata({ ...app }, body),  // on a copy that's thrown away
-  // Only moves the line, and plans the days that come within reach. The next edit re-plans from the new now.
-  "/api/now"(app, body) {
-    const { now } = checked(body, { now: optional(isTime) }), before = snapshot(app);
-    app.simulated = now === null ? null : clock(now);
-    extend(app);
-    return done(app, now === null ? "follow the clock" : "change current event", before);
-  },
   "/api/undo": app => step(app, "undo", "redo"),
   "/api/redo": app => step(app, "redo", "undo"),
   "/api/files": app => ({ desiderata: app.desiderata, live: app.live ?? "" }),

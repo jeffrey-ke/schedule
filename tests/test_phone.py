@@ -106,7 +106,7 @@ def with_python(app, path, body):
 def snapshot():
     S = server.S
     return {**{k: conftest.read(S[k]) for k in ("desiderata", "live")}, "backup": conftest.read(S["live"].with_suffix(".bak.toml")),
-            "simulated": S["simulated"], "report": S["report"], "undo": [], "redo": []}
+            "report": S["report"], "undo": [], "redo": []}
 
 
 @pytest.mark.parametrize("seed", range(100, 112))
@@ -114,9 +114,11 @@ def test_any_operation_gives_the_same_reply_and_files(monkeypatch, tmp_path, see
     """Each one starts from Python's state, so one choice between equal plans doesn't spoil the rest."""
     app, rnd, compared = test_operations.start(monkeypatch, tmp_path), random.Random(seed), 0
     for _ in range(15):
+        if rnd.random() < 0.15:
+            app.at(fmt(server.current_now() + rnd.choice([60, 300, 1440])))
         path, body, _ = test_operations.random_operation(rnd, app.state())
         before = snapshot()
-        mine = conftest.phone("operate", state=before, path=f"/api/{path}", body=body, now=0)
+        mine = conftest.phone("operate", state=before, path=f"/api/{path}", body=body, now=server.current_now())
         status, reply = with_python(app, path, body)
         after = snapshot()
         got_status, got = untimed(mine["status"], mine["body"])
@@ -127,7 +129,7 @@ def test_any_operation_gives_the_same_reply_and_files(monkeypatch, tmp_path, see
             continue
         assert mine["state"]["desiderata"] == after["desiderata"], (path, body)
         if mine["state"]["live"] != after["live"]:  # allowed only if the plan costs the same
-            assert price(before, mine["state"]) == price(before, after), (path, body)
+            assert got["report"][-1] == reply["report"][-1], (path, body)  # "cost 6300"
             continue
         got["redo"], reply["redo"], got["undo"], reply["undo"] = None, None, got["undo"] or reply["undo"], reply["undo"]
         assert got == reply, (path, body)
@@ -136,19 +138,12 @@ def test_any_operation_gives_the_same_reply_and_files(monkeypatch, tmp_path, see
     assert compared >= 5
 
 
-def price(before, after):
-    """What the plan costs next to the one before it, from the README's formula."""
-    old, new = (tomllib.loads(s["live"])["entry"] for s in (before, after))
-    now = fmt(after["simulated"])
-    return cost(tomllib.loads(after["desiderata"]), old, now, new)
-
-
 def test_a_state_survives_being_saved(monkeypatch, tmp_path):
     """The phone keeps its whole state as JSON, undo history included."""
     app = test_operations.start(monkeypatch, tmp_path)
     state = {**snapshot()}
     for path, body in [("edit", {"id": "judo@2026-12-14", "cancelled": True}), ("desiderata", {"name": "call", "event": None}), ("undo", {}), ("undo", {})]:
-        r = conftest.phone("operate", state=state, path=f"/api/{path}", body=body, now=0)
+        r = conftest.phone("operate", state=state, path=f"/api/{path}", body=body, now=server.current_now())
         assert r["status"] == 200, r
         state = json.loads(json.dumps(r["state"]))
     assert {k: state[k] for k in ("desiderata", "live")} == {k: snapshot()[k] for k in ("desiderata", "live")}
@@ -160,24 +155,25 @@ def test_a_new_field_goes_right_below_its_event(monkeypatch, tmp_path):
     text = test_operations.WEEK.replace('[[event]]\nname = "call"', '# Ask first.\n[[event]]\nname = "call"')
     app = test_operations.start(monkeypatch, tmp_path, text)
     judo = next(w for w in app.state()["desiderata"] if w["name"] == "judo")
-    r = conftest.phone("operate", state=snapshot(), path="/api/desiderata", body={"name": "judo", "event": {**judo, "fixed": True, "priority": None}}, now=0)
+    r = conftest.phone("operate", state=snapshot(), path="/api/desiderata", body={"name": "judo", "event": {**judo, "fixed": True, "priority": None}}, now=server.current_now())
     assert 'gap = "20h"' not in r["state"]["desiderata"]
     assert 'after = "30m"\nfixed = true\n\n# Ask first.\n[[event]]\nname = "call"' in r["state"]["desiderata"]
 
 
 # ---- Copies: the two files, in and out
 
-EMPTY = {"desiderata": "", "live": None, "backup": None, "simulated": clock("2026-12-14 16:00"), "report": [], "undo": [], "redo": []}
+EMPTY = {"desiderata": "", "live": None, "backup": None, "report": [], "undo": [], "redo": []}
+AFTERNOON = clock("2026-12-14 16:00")
 
 
 def opened(state, *files, status=200):
-    r = conftest.phone("operate", state=state, path="/api/open", body={"files": list(files)}, now=0)
+    r = conftest.phone("operate", state=state, path="/api/open", body={"files": list(files)}, now=AFTERNOON)
     assert r["status"] == status, r["body"]
     return r["state"], r["body"]
 
 
 def test_with_nothing_opened_yet_it_says_so():
-    r = conftest.phone("operate", state=EMPTY, path="/api/state", body=None, now=0)
+    r = conftest.phone("operate", state=EMPTY, path="/api/state", body=None, now=AFTERNOON)
     assert r["status"] == 404 and r["state"] == EMPTY
 
 
@@ -189,7 +185,7 @@ def test_opening_the_rules_alone_plans_them_and_isnt_a_step_to_undo():
 
 def test_opening_both_files_in_any_order_keeps_the_plan_as_it_was(monkeypatch, tmp_path):
     app = test_operations.start(monkeypatch, tmp_path)
-    app.do("now", now="2026-12-14 16:00")
+    app.at("2026-12-14 16:00")
     app.do("edit", id="work@2026-12-14", end="2026-12-14 18:00")
     want, live = app.files()
     for files in [(want, live), (live, want)]:
@@ -202,7 +198,7 @@ def test_opening_other_rules_plans_again_and_can_be_undone():
     other = test_operations.WEEK.replace("Wed 16:45", "Thu 16:45")
     after, shown = opened(state, other)
     assert shown["undo"] == "open a copy" and any(e["id"] == "judo@2026-12-17" for e in shown["entries"])
-    undone = conftest.phone("operate", state=after, path="/api/undo", body={}, now=0)["state"]
+    undone = conftest.phone("operate", state=after, path="/api/undo", body={}, now=AFTERNOON)["state"]
     assert (undone["desiderata"], undone["live"]) == (state["desiderata"], state["live"])
 
 

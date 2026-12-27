@@ -16,9 +16,8 @@ const ink = hex => {  // dark text on light colors, white on dark ones
 };
 const byStart = (a, b) => a.start < b.start ? -1 : 1;
 const happening = () => state.entries.filter(e => e.start && e.happened).sort(byStart);
-// The current event is the last one that started, until the next one starts. So there's always one, never a gap.
-const currentEvent = () => happening().filter(e => e.start <= state.now).pop();
-const upNext = () => happening().find(e => e.start > state.now);
+// The current event is the last one that began, until the next one does: when you leave for it. So there's always one, never a gap.
+const currentEvent = () => happening().filter(e => e.started).pop();
 const time = { hour: "numeric", minute: "2-digit", omitZeroMinute: true, meridiem: "short", hour12: true };
 
 // Each column runs from 6am to 6am, so a late night stays in one piece: 1am on Tuesday is at the bottom of Monday.

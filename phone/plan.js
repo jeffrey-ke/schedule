@@ -82,8 +82,24 @@ export function expand(desiderata, first, last) {
   return [...occs.values()];
 }
 
-// Whether the solver has no say in this entry: it started, or you pinned it.
-export const kept = (e, now) => "start" in e && happened(e) && (clock(e.start) <= now || (e.pinned ?? false));
+// From leaving for an entry to being back. events: the desiderata's, normalized, by name.
+function travel(e, events) {
+  const o = events.get(nameOf(e.id)) ?? { before: 0, after: 0 };
+  return [clock(e.start) - o.before, clock(e.end) + o.after];
+}
+
+// The ids of the entries that have begun. You're on your way to one from when you leave for it, unless something that
+// started earlier ran into that: then you haven't left.
+export function begun(desiderata, live, now) {
+  const events = new Map(desiderata.event.map(normalize).map(e => [e.name, e]));
+  const planned = live.filter(e => "start" in e), started = planned.filter(e => clock(e.start) <= now);
+  const back = Math.max(0, ...started.filter(happened).map(e => travel(e, events)[1]));
+  const onTheWay = e => { const [leave] = travel(e, events); return happened(e) && back <= leave && leave <= now; };
+  return new Set([...started, ...planned.filter(onTheWay)].map(e => e.id));
+}
+
+// Whether the solver has no say in this entry: it has begun (see above), or you pinned it.
+export const kept = (e, underWay) => "start" in e && happened(e) && (underWay.has(e.id) || (e.pinned ?? false));
 
 const LOOSE = 3 * 60;  // how far an event that never moves can, on a day it's unpinned
 
@@ -116,7 +132,7 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   const m = new CpModel(), interval = (lo, size) => m.newIntervalVar(lo, size, lo + size, "");
   const optional = (start, size, on) => m.newOptionalIntervalVar(start, size, typeof start === "number" ? start + size : start.plus(size), on, "");
   const atLeast = (expr, bound, on) => m.addLinearConstraint(sum([expr]), bound, MAX).onlyEnforceIf(on);
-  const prev = new Map(live.map(e => [e.id, e]));
+  const prev = new Map(live.map(e => [e.id, e])), underWay = begun(desiderata, live, now);
   const footprints = [], blocked = [], gaps = new Map(), keptStarts = new Map(), cost = [], placed = [], out = [];
   const also = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value]);
   const horizonEnd = now + horizonDays * DAY;
@@ -126,21 +142,17 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   const reach = Math.max(...desiderata.event.map(normalize).map(e => Math.max(e.slide, e.gap, e.before + e.dur + e.after)));
   const today = dayOf(now), pad = Math.ceil(reach / DAY);
   const stillToCome = t => t !== undefined && clock(t) > now;
-  const postponed = live.filter(e => !kept(e, now) && (stillToCome(e.start) || stillToCome(e.wanted_start))).map(e => dayNumber(dateOf(e.id)));
-  const ahead = live.filter(e => !kept(e, now)).flatMap(e => [dateOf(e.id), e.wanted_start?.slice(0, 10)]).filter(Boolean);
+  const postponed = live.filter(e => !kept(e, underWay) && (stillToCome(e.start) || stillToCome(e.wanted_start))).map(e => dayNumber(dateOf(e.id)));
+  const ahead = live.filter(e => !kept(e, underWay)).flatMap(e => [dateOf(e.id), e.wanted_start?.slice(0, 10)]).filter(Boolean);
   const last = Math.max(today + horizonDays, ...ahead.map(dayNumber)) + pad;
   const occs = expand(desiderata, Math.min(...postponed, today - pad), last).map(o => thatDay(o, prev.get(o.id)));
 
-  // What started, what's pinned, and one-offs at a set time stay where they are. An event that never moves gives up only the
+  // What has begun, what's pinned, and one-offs at a set time stay where they are. An event that never moves gives up only the
   // time they take; it's dropped if one covers it all.
-  const travel = e => {  // from leaving for it to being back
-    const o = events.get(nameOf(e.id)) ?? { before: 0, after: 0 };
-    return [clock(e.start) - o.before, clock(e.end) + o.after];
-  };
-  const cuts = live.filter(e => kept(e, now)).map(travel);
+  const cuts = live.filter(e => kept(e, underWay)).map(e => travel(e, events));
   for (const o of occs) {
     const was = prev.get(o.id) ?? {};
-    if (o.once && o.fixed && happened(was) && !kept(was, now)) cuts.push([o.ideal - o.before, o.ideal + o.dur + o.after]);
+    if (o.once && o.fixed && happened(was) && !kept(was, underWay)) cuts.push([o.ideal - o.before, o.ideal + o.dur + o.after]);
   }
   const cutShort = (o, s, t) => {
     const hits = cuts.filter(([lo, hi]) => lo < t + o.after && s - o.before < hi);
@@ -158,8 +170,8 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   for (const o of occs) {
     const e = prev.get(o.id), missed = e !== undefined && !happened(e);
 
-    if (e && kept(e, now)) {                                                    // 1. a fact or a pin: keep it
-      occupy(...travel(e));
+    if (e && kept(e, underWay)) {                                               // 1. a fact or a pin: keep it
+      occupy(...travel(e, events));
       also(keptStarts, o.name, clock(e.start));
       out.push(e);
       continue;
@@ -223,8 +235,8 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   const modeled = new Set(occs.map(o => o.id));                                 // 4. the rest of the log
   for (const e of live) {
     if (modeled.has(e.id)) continue;
-    if (kept(e, now)) {
-      occupy(...travel(e));
+    if (kept(e, underWay)) {
+      occupy(...travel(e, events));
       also(keptStarts, nameOf(e.id), clock(e.start));
       out.push(e);
     } else if ("start" in e ? clock(e.start) <= now : dateOf(e.id) < dayText(today)) {  // an old miss, or an old "unplaced" record

@@ -1,10 +1,8 @@
 """A local web front end for the solver.
 
-    uv run python server.py                         # http://127.0.0.1:8000, now = the current time
-    uv run python server.py --now "2026-12-14 16:00"
+    uv run python server.py                         # http://127.0.0.1:8000
 
-Now is the real clock, read at each request, unless you set a simulated time (with --now or from
-the page) to play out a day. A simulated time stays where you put it.
+Now is always the real clock, read at each request: it alone decides what's history and what's still to come.
 Every edit writes live.toml and re-solves, the same as editing the file and running solve.py.
 The /desiderata page edits desiderata.toml the same way: change the file, then re-solve.
 """
@@ -20,23 +18,22 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from solve import clock, expand, fmt, kept, normalize, solve, that_day, write
+from solve import begun, clock, expand, fmt, kept, normalize, solve, that_day, write
 
 ROOT = pathlib.Path(__file__).parent
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=ROOT / "static"))
 lock = threading.RLock()  # preview holds it while it runs another operation
-S = {"desiderata": ROOT / "desiderata.toml", "live": ROOT / "live.toml", "simulated": None, "report": []}
+S = {"desiderata": ROOT / "desiderata.toml", "live": ROOT / "live.toml", "report": []}
 undo_stack, redo_stack = [], []  # (what was done, everything it could have changed), newest last
 
 
 def current_now():
-    """The simulated time if one is set, else the real clock."""
-    return S["simulated"] if S["simulated"] is not None else clock(datetime.now().strftime("%Y-%m-%d %H:%M"))
+    return clock(datetime.now().strftime("%Y-%m-%d %H:%M"))
 
 
 def snapshot():
-    return {"text": S["live"].read_text() if S["live"].exists() else "", "simulated": S["simulated"], "report": S["report"]}
+    return {"text": S["live"].read_text() if S["live"].exists() else "", "report": S["report"]}
 
 
 def done(label, before, desiderata=None):
@@ -65,7 +62,7 @@ def step(source, target):
     source.pop()
     target.append((label, here))
     S["live"].write_text(state["text"])
-    S.update(simulated=state["simulated"], report=state["report"])
+    S["report"] = state["report"]
     return view(current_now())
 
 
@@ -104,17 +101,18 @@ def resolve(live, now, desiderata=None):
 def fresh():
     """Plan the usual week again, from midnight, so what already started today is there too. One-offs still to come only
     ever get one chance, so they're kept, with where you moved or pinned them, and planned from now on."""
-    now, live, pending = current_now(), read_live(), []
-    for e in map(normalize, read_desiderata()["event"]):
+    now, live, desiderata, pending = current_now(), read_live(), read_desiderata(), []
+    under_way = begun(desiderata, live, now)
+    for e in map(normalize, desiderata["event"]):
         if not e["once"] or over(e, live, now):
             continue
         was = entry_of(e, live)
         yours = {k: was[k] for k in ("wanted_start", "wanted_end", "pinned") if k in was}
         if not yours and (e["fixed"] or not was and clock(e["when"][0]) > now + 14 * 1440):
             continue  # its place is in the desiderata
-        if was.get("pinned") and kept(was, now):
+        if was.get("pinned") and kept(was, under_way):
             pending.append(was)
-        elif kept(was, now):  # under way
+        elif kept(was, under_way):
             pending.append(dict(was, not_before=fmt(clock(was["start"]) - e["before"])))
         else:
             pending.append({"id": id_of(e), "unplaced": True, "not_before": max(was.get("not_before", ""), fmt(now)), **yours})
@@ -174,6 +172,7 @@ def upcoming(desiderata, live, now):
 
 def view(now):
     live, desiderata = read_live(), read_desiderata()
+    under_way = begun(desiderata, live, now)
     days = [e["id"].split("@")[1] for e in live]
     ideal = {o["id"]: o for o in expand(desiderata, date.fromisoformat(min(days)),
                                         date.fromisoformat(max(days)))} if days else {}
@@ -184,7 +183,7 @@ def view(now):
                 "pinned": e.get("pinned", False), "fixed": bool(o and o["fixed"])}  # fixed: that day; one can be unpinned
         if "start" in e:
             s, t = clock(e["start"]), clock(e["end"])
-            item.update(start=e["start"], end=e["end"], started=s <= now,
+            item.update(start=e["start"], end=e["end"], started=e["id"] in under_way,
                         before=o["before"] if o else 0, after=o["after"] if o else 0)
             if o:
                 item.update(ideal=fmt(o["ideal"]), ideal_minutes=o["dur"], changed=(s, t - s) != (o["ideal"], o["dur"]))
@@ -196,7 +195,7 @@ def view(now):
             entries.append({"id": id, "name": e["name"], "happened": True, "pinned": False, "fixed": e["fixed"], "started": False,
                             "start": e["when"][0], "end": fmt(clock(e["when"][0]) + e["dur"]), "before": e["before"],
                             "after": e["after"], "changed": False, "unplanned": True})
-    return {"now": fmt(now), "simulated": S["simulated"] is not None, "entries": entries, "report": S["report"],
+    return {"now": fmt(now), "entries": entries, "report": S["report"],
             "desiderata": wants(current, live),
             "undo": undo_stack[-1][0] if undo_stack else None, "redo": redo_stack[-1][0] if redo_stack else None}
 
@@ -245,10 +244,6 @@ class Change(BaseModel):
     event: Optional[Want] = None  # what it should become; null: delete it
 
 
-class Now(BaseModel):
-    now: Optional[Time] = None  # null: back to the real clock
-
-
 LIMITS = {
     "name": "A name needs 1 to 40 characters, without @, line breaks or special spaces.",
     "minutes": "A length must be between 5 minutes and 1 day.",
@@ -259,7 +254,7 @@ LIMITS = {
     "after": "Travel time can be at most 1 day.",
     "priority": "A priority is a number from 1 to 100.",
     "when": "It needs at least one time.",
-    **dict.fromkeys(["start", "end", "now"], "A time must look like “2026-12-15 14:00”."),
+    **dict.fromkeys(["start", "end"], "A time must look like “2026-12-15 14:00”."),
 }
 
 
@@ -305,22 +300,23 @@ def edit(req: Edit):
             live += [e] if e else []
         if e is None or "start" not in e:
             raise HTTPException(404, f"{req.id} isn't on the schedule")
-        started = clock(e["start"]) <= now
+        started, has_begun = clock(e["start"]) <= now, e["id"] in begun(read_desiderata(), live, now)  # you may be on your way
         if req.start is not None:
-            if not started and clock(req.start) < now:
+            if not has_begun and clock(req.start) < now:
                 raise HTTPException(400, "Can't move something into the past.")
             if clock(req.end or e["end"]) <= clock(req.start):
                 raise HTTPException(400, "It can't end before it starts.")
             e.update(start=req.start, end=req.end or e["end"])
             for k in ("happened", "cancelled"):  # one that was off is on again
                 e.pop(k, None)
-            if clock(req.start) > now:  # maybe it was thought to have started, but hasn't yet
+            later = clock(req.start) > now
+            if later:  # maybe it was thought to have started, but hasn't yet
                 e.update(wanted_start=e["start"], wanted_end=e["end"])
                 if never_moves(name) and e.get("pinned") is not False:
                     e["pinned"] = True  # what's pinned stays pinned where it's put
-            label = f"{name} starts later" if started and clock(req.start) > now else f"{name} began at another time" if started else f"move {name}"
+            label = f"{name} began at another time" if has_begun and not later else f"{name} starts later" if started else f"move {name}"
         elif req.end is not None:
-            if not started:
+            if not has_begun:
                 raise HTTPException(400, "It hasn't started yet: drag it to move it instead.")
             if clock(req.end) <= clock(e["start"]):
                 raise HTTPException(400, "It can't end before it starts.")
@@ -533,18 +529,6 @@ def describe(old, new):  # "priority 60 → 80, length 1h → 1h30m"
     return ", ".join(said) or "tidied"
 
 
-@app.post("/api/now")
-def set_now(req: Now):
-    """Only moves the line, and plans the days that come within reach. Time passing changes nothing the solver cares about: what slips into
-    the past is assumed to have gone as planned, which is what the plan says. The next edit
-    re-plans from the new now."""
-    with lock:
-        before = snapshot()
-        S["simulated"] = clock(req.now) if req.now else None
-        extend(current_now())
-        return done("change current event" if req.now else "follow the clock", before)
-
-
 @app.post("/api/undo")
 def undo():
     with lock:
@@ -568,15 +552,17 @@ def reset():
         return done("start over", before)
 
 
-if __name__ == "__main__":
+def main():
     p = argparse.ArgumentParser()
     p.add_argument("--desiderata", default=str(S["desiderata"]))
     p.add_argument("--live", default=str(S["live"]))
-    p.add_argument("--now", help='e.g. "2026-12-14 16:00"; default: the current time')
     p.add_argument("--port", type=int, default=8000)
     a = p.parse_args()
     S["desiderata"], S["live"] = pathlib.Path(a.desiderata), pathlib.Path(a.live)
-    S["simulated"] = clock(a.now) if a.now else None
     if not S["live"].exists():
         fresh()
     uvicorn.run(app, host="127.0.0.1", port=a.port)
+
+
+if __name__ == "__main__":
+    main()
