@@ -1,27 +1,27 @@
 {
  "work an hour late": {
-  "cost": 7305,
+  "cost": 14505,
   "dropped": []
  },
  "work into the evening": {
-  "cost": 1825735,
+  "cost": 3647135,
   "dropped": [
    "call@2026-12-14"
   ]
  },
  "work past bedtime": {
-  "cost": 2025735,
+  "cost": 4047135,
   "dropped": [
    "call@2026-12-14",
    "meditation@2026-12-14"
   ]
  },
  "tight: work an hour late": {
-  "cost": 7560,
+  "cost": 15060,
   "dropped": []
  },
  "judo missed": {
-  "cost": 222855,
+  "cost": 444255,
   "dropped": []
  },
  "judo cancelled ahead": {
@@ -31,18 +31,18 @@
   ]
  },
  "when possible, important": {
-  "cost": 64610,
+  "cost": 20400,
   "dropped": []
  },
  "covering a fixed one": {
-  "cost": 20200000,
+  "cost": 40400000,
   "dropped": [
    "chess@2026-12-15",
    "meditation@2026-12-15"
   ]
  },
  "film missed": {
-  "cost": 33000,
+  "cost": 66000,
   "dropped": []
  }
 }

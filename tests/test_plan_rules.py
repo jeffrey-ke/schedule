@@ -316,16 +316,28 @@ def test_the_checker_allows_a_set_time_one_off_to_overlap_work_but_not_the_judo(
     assert [line.split(":")[0] for line in said] == ["overlap"]
 
 
+@pytest.mark.parametrize("priority", [1, 2, 60])
+def test_whatever_waited_moves_up_when_time_frees_up(priority):
+    """Even at the lowest priority: being sooner is worth more than staying put."""
+    week = {"event": [event("puzzle", f"{MON} 09:00", priority=40, slide="7d"), event("letters", f"{MON} 09:00", 30, priority=20, slide="7d"),
+                      event("stretch", f"{MON} 09:00", 15, priority=priority, slide="7d")]}
+    live = [{"id": f"puzzle@{MON}", **span(MON, "09:00", "09:35")}, {"id": f"letters@{MON}", **span(MON, "10:00", "10:30")},
+            {"id": f"stretch@{MON}", **span(MON, "10:30", "10:45")}]
+    out = by_id(plan(week, live, f"{MON} 09:10"))
+    assert sorted(out[f"{name}@{MON}"]["start"] for name in ("letters", "stretch"))[0] == f"{MON} 09:35"
+    assert max(out[f"{name}@{MON}"]["end"] for name in ("letters", "stretch")) == f"{MON} 10:20"
+
+
 def test_the_cost_is_the_documented_one(good):
     live, out = good
     assert cost(WEEK, live, NOW, out) == 0
     changed = edit(out, {f"judo@{WED}": span(WED, "18:10", "19:25"), f"read@{THU}": span(THU, "20:25", "21:25")})
     changed = [{"id": e["id"], "unplaced": True} if e["id"] == f"read@{FRI}" else e for e in changed]
-    assert cost(WEEK, live, NOW, changed) == 60 * (10 + 2 * 15) + 10 + 20 * 5 + 5 + 20 * 20000
+    assert cost(WEEK, live, NOW, changed) == 2 * 60 * (10 + 2 * 15) + 10 + 2 * 20 * 5 + 5 + 2 * 20 * 20000
     early = edit(out, {f"read@{WED}": span(WED, "20:20", "21:20"), f"tea@{WED}": span(WED, "21:25", "21:45")})  # 5 min after it, and still not late
-    assert cost(WEEK, live, NOW, early) == 20 * 10 + 10 + 5
+    assert cost(WEEK, live, NOW, early) == 2 * 20 * 10 + 10 + 5
     late = edit(out, {f"tea@{WED}": span(WED, "21:40", "22:00")})
-    assert cost(WEEK, live, NOW, late) == 10 * 10 + 10
+    assert cost(WEEK, live, NOW, late) == 2 * 10 * 10 + 10
 
 
 # ---- How good the plan is

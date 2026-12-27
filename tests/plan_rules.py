@@ -235,7 +235,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
 
 
 def cost(desiderata, live, now, plan, horizon_days=14):
-    """priority x (minutes moved + 2 x minutes shortened + 20000 if dropped) + minutes moved from the last plan.
+    """2 x priority x (minutes moved + 2 x minutes shortened + 20000 if dropped) + minutes moved from the last plan.
     One that comes after another has moved if it starts later than right after that one's usual time; and instead of the last
     plan, what counts is how long it waits once that one is over."""
     now, old, total = at(now), {e["id"]: e for e in live}, 0
@@ -246,14 +246,14 @@ def cost(desiderata, live, now, plan, horizon_days=14):
         if w is None or is_kept(was, now, leaving) or was.get("cancelled") or w["fixed"] and (w["ideal"] <= now or was.get("happened") is False):
             continue  # nothing was decided
         if not happened(e):
-            total += w["priority"] * 20000
+            total += 2 * w["priority"] * 20000
             continue
         s, t = at(e["start"]), at(e["end"])
         if other := followed(e["id"], wants, old, new, now, leaving):
             should, over = other
-            total += w["priority"] * (max(0, s - w["before"] - should) + 2 * (w["full"] - (t - s))) + s - w["before"] - over
+            total += 2 * w["priority"] * (max(0, s - w["before"] - should) + 2 * (w["full"] - (t - s))) + s - w["before"] - over
             continue
-        total += w["priority"] * (abs(s - w["ideal"]) + 2 * (w["full"] - (t - s)))
+        total += 2 * w["priority"] * (abs(s - w["ideal"]) + 2 * (w["full"] - (t - s)))
         if happened(was) and not w["fixed"]:
             total += abs(s - at(was["start"]))
     return total

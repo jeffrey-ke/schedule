@@ -144,7 +144,7 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   const optional = (start, size, on) => m.newOptionalIntervalVar(start, size, typeof start === "number" ? start + size : start.plus(size), on, "");
   const atLeast = (expr, bound, on) => m.addLinearConstraint(sum([expr]), bound, MAX).onlyEnforceIf(on);
   const prev = new Map(live.map(e => [e.id, e])), underWay = begun(desiderata, live, now);
-  const footprints = [], blocked = [], gaps = new Map(), keptStarts = new Map(), cost = [], placed = [], out = [];
+  const footprints = [], blocked = [], gaps = new Map(), keptStarts = new Map(), cost = [], stay = [], placed = [], out = [];
   const also = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value]);
   const horizonEnd = now + horizonDays * DAY;
 
@@ -250,12 +250,12 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
       const wait = m.newIntVar(0, o.slide, "");
       m.addLinearConstraint(sum([start.minus(first.over).minus(wait)]), o.before, o.before).onlyEnforceIf(on);
       if (first.on) m.addBoolAnd([first.on]).onlyEnforceIf(on);
-      cost.push(wait);
+      stay.push(wait);
     } else if (e && "start" in e && !missed) {                                  // stability: stay near last plan
       const was = clock(e.start), moved = m.newIntVar(0, Math.abs(was - lo) + Math.abs(was - hi), "");
       atLeast(moved.minus(start), -was, on);
       atLeast(moved.plus(start), was, on);
-      cost.push(moved);
+      stay.push(moved);
     }
     placed.push({ o, start, dur, on, e, notBefore });
   }
@@ -287,7 +287,7 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   footprints.push(...merged.map(([lo, hi]) => interval(lo, hi - lo)));
   m.addNoOverlap(footprints);
   for (const sessions of gaps.values()) m.addNoOverlap(sessions);
-  m.minimize(sum(cost));
+  m.minimize(sum(cost).times(2).plus(sum(stay)));  // twice, so that even at priority 1 being sooner is worth more than staying put
 
   const answer = solver(m);
   if (!["OPTIMAL", "FEASIBLE"].includes(answer.status)) throw new Mistake(`no schedule: ${answer.status}`);

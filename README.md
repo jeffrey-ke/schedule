@@ -128,7 +128,9 @@ Time is integer minutes of local wall-clock time. Each flexible occurrence gets 
 (dropped or not). There is one hard rule, `add_no_overlap`, over every footprint (the event plus
 its travel). Everything else is cost, minimized:
 
-    priority x (minutes moved + 2 x minutes shortened + 20000 x dropped)  +  minutes moved from the last plan
+    2 x priority x (minutes moved + 2 x minutes shortened + 20000 x dropped)  +  minutes moved from the last plan
+
+The first 2 makes even the lowest priority, 1, count for more than staying put: when time frees up, whatever was waiting moves up.
 
 For an event that comes after another there's a second hard rule: it starts once that one is over, and is dropped if that one is. Its "minutes
 moved" count from when that one should have been over, and only if it's later. Instead of the minutes from the last plan, it costs the

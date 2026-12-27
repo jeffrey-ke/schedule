@@ -134,7 +134,7 @@ def entry(o, e, not_before, **where):
 def solve(desiderata, live, now, horizon_days=14, log=print):
     m = cp_model.CpModel()
     prev, under_way = {e["id"]: e for e in live}, begun(desiderata, live, now)
-    footprints, blocked, gaps, kept_starts, cost, placed, out = [], [], {}, {}, [], [], []
+    footprints, blocked, gaps, kept_starts, cost, stay, placed, out = [], [], {}, {}, [], [], [], []
     horizon_end = now + horizon_days * 1440
 
     # Look back far enough to see anything that still matters now (a missed event that can
@@ -250,12 +250,12 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
             m.add(start - over - wait == o["before"]).only_enforce_if(on)
             if first_on is not None:
                 m.add_bool_and(first_on).only_enforce_if(on)
-            cost.append(wait)
+            stay.append(wait)
         elif e and "start" in e and not missed:                                 # stability: stay near last plan
             moved = m.new_int_var(0, abs(clock(e["start"]) - lo) + abs(clock(e["start"]) - hi), "")
             m.add(moved >= start - clock(e["start"])).only_enforce_if(on)
             m.add(moved >= clock(e["start"]) - start).only_enforce_if(on)
-            cost.append(moved)
+            stay.append(moved)
         placed.append((o, start, dur, on, e, not_before))
 
     modeled = {o["id"] for o in occs}                                           # 4. the rest of the log
@@ -285,7 +285,7 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
     m.add_no_overlap(footprints)
     for ivs in gaps.values():
         m.add_no_overlap(ivs)
-    m.minimize(sum(cost))
+    m.minimize(2 * sum(cost) + sum(stay))  # twice, so that even at priority 1 being sooner is worth more than staying put
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1  # deterministic: same inputs, same plan
