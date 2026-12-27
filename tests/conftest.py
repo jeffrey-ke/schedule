@@ -20,8 +20,13 @@ import solve
 
 ROOT = pathlib.Path(__file__).parent.parent
 ON_BOTH = {"test_solve", "test_plan_rules", "test_operations", "test_server", "test_desiderata_text"}
-python = {"solve": solve.solve, "write": solve.write, "minutes": solve.minutes, "app": server.app}
+python = {"solve": solve.solve, "write": solve.write, "minutes": solve.minutes, "app": server.app, "now": server.current_now}
 running = {"engine": "python", "node": None}
+
+
+def set_clock(text):
+    """What time it is, "2026-12-14 16:00", for the server and the phone's code. The app itself can't change it."""
+    server.current_now = lambda: solve.clock(text)
 
 
 def phone(call, **args):
@@ -67,20 +72,16 @@ def operate(path, body):
     """One request to the phone's code, on the server's own files and history."""
     S = server.S
     files = {"desiderata": S["desiderata"], "live": S["live"], "backup": S["live"].with_suffix(".bak.toml")}
-    before = {**{k: read(p) for k, p in files.items()}, "simulated": S["simulated"], "report": S["report"],
+    before = {**{k: read(p) for k, p in files.items()}, "report": S["report"],
               "undo": list(server.undo_stack), "redo": list(server.redo_stack)}
-    r = phone("operate", state=before, path=path, body=body, now=REAL_CLOCK())
+    r = phone("operate", state=before, path=path, body=body, now=server.current_now())
     after = r["state"]
     for k, p in files.items():
         if after[k] != before[k]:
             p.write_text(after[k])
-    S.update(simulated=after["simulated"], report=after["report"])
+    S["report"] = after["report"]
     server.undo_stack[:], server.redo_stack[:] = after["undo"], after["redo"]
     return r["status"], r["body"]
-
-
-def REAL_CLOCK():
-    return solve.clock(server.datetime.now().strftime("%Y-%m-%d %H:%M"))
 
 
 async def app(scope, receive, send):
@@ -107,6 +108,7 @@ def engine(request, monkeypatch):
         monkeypatch.delenv("UPDATE_GOLDEN", raising=False)  # the phone is held to what Python recorded
     yield running["engine"]
     running["engine"] = "python"
+    server.current_now = python["now"]
 
 
 def needs_phone():

@@ -5,8 +5,9 @@ For whoever changes this next. README.md says what the app does; this says what 
 ## Principles
 
 1. **Data isn't code.** `desiderata.toml` is what you want; `live.toml` is what happened and what's planned. Rules about your week go there.
-2. **You own the past, the solver owns the future.** Entries that started, or that you pinned, are never changed by a solve.
-   Everything else is planned again after each edit, with one mechanism and no special repair code.
+2. **You own the past, the solver owns the future.** Entries that have begun, or that you pinned, are never changed by a solve.
+   Everything else is planned again after each edit, with one mechanism and no special repair code. The real clock alone draws the line
+   between the two: nothing in the app can set the time.
 3. **Priority is a price, not a rank.** One cost decides what moves, shrinks or is dropped (README has the formula).
 4. **Nothing disappears silently.** An event is planned, or listed as not fitting.
 5. **Every operation can be undone**, and a refused one changes nothing and says why.
@@ -22,7 +23,7 @@ For whoever changes this next. README.md says what the app does; this says what 
 | Live file | `write(entries, path, now)`, read back as TOML | What's written reads back equal. People edit it by hand, so its format is public | `test_plan_rules.py` |
 | Desiderata editor | `POST /api/desiderata` (`change_desiderata`) | Changes only that event's lines, and its id where another event `follows` it; comments stay | `test_desiderata_text.py` (golden diffs) |
 | Preview | `POST /api/preview` | Exactly what adding would return, or the same refusal; changes nothing. The real operation runs on copies | `test_operations.py`, `test_browser.py` |
-| Operations | `POST /api/edit`, `now`, `reset`, `undo`, `redo` | All or nothing. Returns the whole state. One undo step, which restores both files byte for byte | `test_operations.py`, `test_server.py` |
+| Operations | `POST /api/edit`, `reset`, `undo`, `redo` | All or nothing. Returns the whole state. One undo step, which restores both files byte for byte | `test_operations.py`, `test_server.py` |
 | State | `GET /api/state` (`view`) | Everything a page draws. Keeps the plan 14 days ahead (`extend`); that isn't an operation | `test_operations.py` |
 | Phone version (`phone/app.js`) | `operate(state, path, body, { now, solver }) -> { state, status, body }` | `server.py` and `solve.py` in JavaScript, for a page without a server. Same requests, same replies, same text in both files; also `/api/files` and `/api/open`, for copies of them. No files, clock or network; the state is one JSON value, never changed in place | all the planner and API tests run on it too (`conftest.py`); `test_phone.py` compares the two |
 | Phone storage (`phone/worker.js`, `page.js`) | `fetch("/api/...")`, as with the server | The pages don't know there's no server. A change is saved, with its last 100 undo steps, before it's answered; one that can't be saved isn't made. Tabs take turns | `test_phone_page.py`: every test of `test_browser.py` on the built files, then its own |
@@ -44,10 +45,8 @@ Box / drag / edge        index.html: edit | dropped | resized (-> shiftOrResize)
                            -> run("/api/edit") -> server.edit
 Card, drag on Desiderata   save -> run("/api/desiderata") -> server.change_desiderata -> check, check_once
 New event on the card      render -> askPreview -> /api/preview -> server.preview -> change_desiderata on copies -> showPreview
-Next                       setNow -> run("/api/now") -> server.set_now -> extend
 Start over                 startOver -> run("/api/reset") -> server.reset -> fresh
-                             all but set_now: -> resolve -> solve -> write(live.toml)
-                             all: -> done (undo step) -> view -> state -> render
+                             all: -> resolve -> solve -> write(live.toml) -> done (undo step) -> view -> state -> render
 On the phone               page.js: fetch -> ask -> worker.js: answer -> app.js: operate (what server.py does above) -> saved -> reply
                              answer also notes each request before and after (record.js), which report.js reads
 Undo / redo                history_ -> run -> server.step: puts the files back; nothing is re-solved
@@ -62,6 +61,9 @@ Reading, every minute      run("/api/state") -> extend (only when a day comes wi
 - `not_before` on an entry records a skip or miss, so no later solve puts the event back in that slot.
 - `happened = false` means "not then": the solver may make it up. With `cancelled = true` beside it, it means "not at all".
   Everything that asks whether an event takes up time looks only at `happened`. Bringing an event back clears both.
+- An event begins when you leave for it (`begun`), not at its start: planned as still to come, a change made on the way would add the whole trip
+  again and push it back. If something that started earlier runs into the trip, you haven't left: that's how late work still moves
+  what follows. `started` in the state means begun; whether its start has passed too only changes the words (**Do it later**, **Didn't happen**).
 - Started events, pins and exact one-offs cut into events that never move: work loses only the overlapping time and stays
   in the plan. It's dropped only if one of them covers it completely. Two never-moving events still can't overlap.
 - A color isn't an event's place in a list: added events leave the list once they're over, and all after them would change. A name picks by its
@@ -113,6 +115,7 @@ It gives the solver exactly the same problem. What's left:
 - **Changing a promise:** change the test first, and the rule in `plan_rules.py` if it's a planning rule.
 - **Golden files:** run `UPDATE_GOLDEN=1 uv run pytest`, then read `git diff tests/golden` before committing. Never regenerate
   just to make a failure go away.
+- **The time in tests** is set from outside the app: `conftest.set_clock`, `clocked_server.py` for the browser, the page's own clock for the phone.
 - **A bug:** write the test of the right behaviour first, marked `xfail(strict=True)`; fixing it forces the marker off.
 - `uv run pytest` runs everything in about a minute, four files at a time (`-n 0`: one by one). The browser tests need Chrome; the phone's need Node and, once, `npm ci --prefix phone`.
   Without them those tests are skipped on the owner's computer, and fail anywhere else (`cannot_run`): there, nobody would notice. `CHROME_PATH` says where

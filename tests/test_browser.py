@@ -43,7 +43,7 @@ def server(tmp_path_factory):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     with open(folder / "server.log", "w") as log:
-        process = subprocess.Popen([sys.executable, str(TESTS.parent / "server.py"), "--port", str(port), "--now", f"{MON} 00:00",
+        process = subprocess.Popen([sys.executable, str(TESTS / "clocked_server.py"), "--port", str(port),
                                     "--desiderata", str(desiderata), "--live", str(live)], stdout=log, stderr=log)
     url, plans = f"http://127.0.0.1:{port}", {}
 
@@ -58,10 +58,10 @@ def server(tmp_path_factory):
             live.write_text(plans[toml])
         else:
             live.unlink(missing_ok=True)
-            call("/api/now", {"now": f"{MON} 00:00"})
+            call("/clock", {"now": f"{MON} 00:00"})
             call("/api/reset", {})
             plans[toml] = live.read_text()
-        call("/api/now", {"now": now})
+        call("/clock", {"now": now})
 
     for _ in range(200):
         try:
@@ -100,11 +100,17 @@ class App:
         self.server, self.page, self.errors = server, page, []
         page.on("pageerror", lambda e: self.errors.append(str(e)))
 
-    def open(self, path="/", toml=WEEK, now=f"{MON} 16:00", clock=f"{MON} 08:00"):
+    def open(self, path="/", toml=WEEK, now=f"{MON} 16:00"):
         self.server.start(toml, now)
-        self.page.clock.set_fixed_time(clock.replace(" ", "T") + ":00-05:00")
+        self.page.clock.set_fixed_time(now.replace(" ", "T") + ":00-05:00")
         self.goto(path)
         return self.page
+
+    def wait_until(self, now):
+        """Time passes, and you look at the page again."""
+        self.server.call("/clock", {"now": now})
+        self.page.clock.set_fixed_time(now.replace(" ", "T") + ":00-05:00")
+        self.come_back()
 
     def goto(self, path):
         self.page.goto(self.server.url + path)
@@ -272,25 +278,44 @@ def test_running_late_moves_what_follows_and_undo_puts_it_back(app):
     assert "Undid: work +15 min" in app.said()
 
 
-def test_one_event_is_current_and_next_event_moves_it_on(app):
-    app.open()
+def test_one_event_is_current_until_you_leave_for_the_next(app):
+    """judo is at 4:45, with 15 minutes of travel."""
+    app.open(now=f"{MON} 16:29")
     assert app.bar() == "work Mon 8am – 4:30pm Current" and app.outlined() == ["work"]
-    app.click("Next →")
+    app.wait_until(f"{MON} 16:30")
     assert app.bar() == "judo Mon 4:45pm – 6:15pm Current" and app.outlined() == ["judo"]
-    assert app.state()["now"] == f"{MON} 16:45"
+    app.wait_until(f"{MON} 18:30")
+    assert app.outlined() == ["judo"]  # nothing has begun since
+
+
+def test_a_line_shows_what_time_it_is(app):
+    page = app.open()
+    line = lambda: page.locator(".fc-timegrid-now-indicator-line").bounding_box()["y"]
+    assert abs(line() - app.at("Mon", "16:00")[1]) < 2
+
+
+def test_doing_it_later_plans_it_after_the_time_it_is(app):
+    app.open(now=f"{MON} 17:30")
+    app.event("judo", "Mon").click()
+    app.click("Didn't happen")
+    assert app.span("judo", MON)[0] > f"{MON} 17:30"
 
 
 def test_extra_clicks_during_a_replan_are_ignored(app):
     page, held = app.open(), []
-    page.route("**/api/now", held.append)
-    box = page.get_by_role("button", name="Next →").bounding_box()
+    app.event("judo", "Mon").click()
+    app.click("Pin")
+    app.event("judo", "Tue").click()
+    app.click("Pin")
+    page.route("**/api/undo", held.append)
+    box = page.get_by_role("button", name="Undo", exact=True).bounding_box()
     click = lambda: page.mouse.click(box["x"] + 5, box["y"] + 5)
-    with page.expect_request("**/api/now"):
+    with page.expect_request("**/api/undo"):
         click()
     click()
     click()
     app.saves(lambda: held[0].continue_())
-    assert len(held) == 1 and app.bar().startswith("judo")
+    assert len(held) == 1 and app.entry("judo", MON)["pinned"]
 
 
 def test_dragging_an_upcoming_event_says_where_its_wanted_and_pinning_holds_it_there(app):
@@ -333,7 +358,7 @@ def test_every_event_is_moved_pinned_and_edited_the_same_way(app, name, date, da
     sent = []
     page.on("request", lambda r: sent.append(r.url) if r.method == "POST" else None)
     app.event(name, day).click()
-    assert app.buttons("#ops") == (["Cancel", "Unpin"] if never else ["Do it later", "Cancel", "Pin"]) + ["Make current", "Edit"]
+    assert app.buttons("#ops") == (["Cancel", "Unpin"] if never else ["Do it later", "Cancel", "Pin"]) + ["Edit"]
     expect(page.locator("#card")).to_be_hidden()
     assert ("always" in app.event(name, day).get_attribute("class")) == never  # the small gray pin
 
@@ -419,9 +444,9 @@ def test_the_current_event_can_be_dragged_when_it_began_at_another_time(app):
     app.saves(lambda: app.drag(("Mon", "10:00"), ("Mon", "09:00"), GRAB))
     assert app.span("work", MON) == (f"{MON} 07:00", f"{MON} 15:30")
     app.undo()
-    app.saves(lambda: app.drag(("Mon", "10:00"), ("Mon", "18:30"), GRAB))  # it hasn't begun yet after all
+    app.saves(lambda: app.drag(("Mon", "10:00"), ("Mon", "19:00"), GRAB))  # you haven't even left yet
     work = app.entry("work", MON)
-    assert (work["start"], work["started"], work["pinned"]) == (f"{MON} 16:30", False, True)
+    assert (work["start"], work["started"], work["pinned"]) == (f"{MON} 17:00", False, True)
 
 
 def test_nothing_can_be_dragged_into_the_past(app):
@@ -483,11 +508,12 @@ def test_cancel_crosses_it_out_and_put_it_back_reverses_that(app):
 
 
 @pytest.mark.parametrize("name, day, now, offered", [
-    ("judo", "Mon", f"{MON} 16:00", ["Do it later", "Cancel", "Pin", "Make current", "Edit"]),
-    ("work", "Tue", f"{MON} 16:00", ["Cancel", "Unpin", "Make current", "Edit"]),  # it never moves, so it can't be done later
+    ("judo", "Mon", f"{MON} 16:00", ["Do it later", "Cancel", "Pin", "Edit"]),
+    ("judo", "Mon", f"{MON} 16:35", ["Do it later", "Cancel"]),  # on the way there
+    ("work", "Tue", f"{MON} 16:00", ["Cancel", "Unpin", "Edit"]),  # it never moves, so it can't be done later
     ("judo", "Mon", f"{MON} 17:00", ["Didn't happen", "Cancel"]),
     ("work", "Mon", f"{MON} 16:00", ["Didn't happen"]),
-    ("work", "Mon", f"{MON} 17:00", ["Didn't happen", "Make current"]),
+    ("work", "Mon", f"{MON} 17:00", ["Didn't happen"]),
 ])
 def test_clicking_an_event_offers_only_what_means_something_for_it(app, name, day, now, offered):
     page = app.open(now=now)
@@ -499,24 +525,23 @@ def test_clicking_an_event_offers_only_what_means_something_for_it(app, name, da
 
 def test_the_page_stays_quiet_until_you_ask(app):
     page = app.open()
-    assert app.buttons("#bar") == ["Next →", "Undo", "+", "⋯"]
+    assert app.buttons("#bar") == ["Undo", "+", "⋯"]
     assert app.buttons("#ops") == [] and app.buttons(".fc-toolbar") == ["", "Now", ""]  # the arrows are icons
     page.get_by_role("button", name="More", exact=True).click()
-    assert app.buttons("#menu") == ["Redo", "Priorities", "Follow the clock", "Start over"]
+    assert app.buttons("#menu") == ["Redo", "Priorities", "Start over"]
     page.keyboard.press("Escape")
     assert app.buttons("#menu") == []
 
 
 def test_what_moved_into_the_menu_still_works(app):
     app.open()
-    app.click("Next →")
+    app.event("judo", "Mon").click()
+    app.click("Pin")
     app.undo()
     app.saves(lambda: app.pick("Redo"))
-    assert app.bar().startswith("judo")
+    assert app.entry("judo", MON)["pinned"]
     app.saves(lambda: app.pick("Start over"))
     assert "Started over" in app.said()
-    app.saves(lambda: app.pick("Follow the clock"))
-    assert not app.state()["simulated"]
     app.pick("Desiderata")
     app.page.wait_for_url("**/desiderata")
 
@@ -911,7 +936,7 @@ def test_an_added_event_keeps_its_color_once_its_over(app):
     app.open(toml=WEEK + DENTIST)
     before = app.colors()
     assert len(set.union(*before.values())) == len(before)
-    app.saves(lambda: app.page.evaluate("setNow('2026-12-18 08:00')"))
+    app.wait_until("2026-12-18 08:00")
     assert app.want("dentist") is None and app.colors() == before
 
 
@@ -1160,42 +1185,6 @@ priority = 50
     assert "Clashes with work" in app.event("class", "Mon").get_attribute("title")
     app.undo()
     assert app.outlined() == []
-
-
-# ---- When the current event is behind the clock: nothing asks, and undo takes it back
-
-def add_haircut(app):
-    app.draw("Thu", "17:00", "17:45")
-    app.type("Name", "haircut")
-    app.page.keyboard.press("Enter")
-
-
-def shorten_tutor(app):
-    app.event("tutor", "Tue").click()
-    app.page.locator("#sentence button[data-field=minutes]").click()
-    app.page.get_by_role("button", name="30 min", exact=True).click()
-
-
-def delete_tutor(app):
-    app.event("tutor", "Tue").click()
-    app.page.get_by_role("button", name="Delete", exact=True).click()
-
-
-@pytest.mark.parametrize("path, change, name, minutes", [
-    ("/", add_haircut, "haircut", 45),
-    ("/desiderata", shorten_tutor, "tutor", 30),
-    ("/desiderata", delete_tutor, "tutor", None),
-], ids=["add", "change", "delete"])
-def test_a_change_behind_the_clock_goes_straight_through_and_can_be_undone(app, path, change, name, minutes):
-    app.open(path, clock=f"{TUE} 12:00")
-    before = app.state()
-    app.saves(lambda: change(app))
-    assert (app.want(name) or {}).get("minutes") == minutes
-    assert app.state()["now"] == f"{MON} 16:00"  # the current event stays where you put it
-    app.page.keyboard.press("Escape")
-    app.undo()
-    after = app.state()
-    assert {**after, "undo": None, "redo": None} == {**before, "undo": None, "redo": None}
 
 
 # ---- Known bugs, and what a refresh may not touch

@@ -32,11 +32,14 @@ In a browser:
 
 ```sh
 cp phone/example.toml desiderata.toml              # once: an invented week, to make your own. Git ignores it
-uv run python server.py                            # http://127.0.0.1:8000, now = the current time
-uv run python server.py --now "2026-12-14 16:00"   # or play out a day
+uv run python server.py                            # http://127.0.0.1:8000
 ```
 
-One event is always **current**: the last one that started, until the next one starts. It's outlined in
+The clock decides what's history and what's still to come: a red line shows the time, and nothing in the app moves it. An event has begun
+once it's time to leave for it, its travel included, and from then on it stays where it is unless you say otherwise. If something that
+started earlier ran into that (you made work longer), you haven't left yet, and it's planned again.
+
+One event is always **current**: the last one that began, until the next one does. It's outlined in
 red and named in the top bar. **Click** any event for what you can do with it, in a box just over it (Escape closes it).
 Blue buttons plan it for another time; red ones give it up.
 
@@ -45,12 +48,11 @@ in the files. There are 16: with more names than that, some share. Red always me
 
 - **Drag an edge** when it ran late, ended early or began at another time: choose whether the whole event shifts by that much, or gets shorter or longer. Escape cancels.
   If it has started, this says when it really began and ended; drag its start past now if it hasn't begun yet.
-- **Didn't happen** (started) or **Do it later** (coming up): the solver re-plans it, never back into the
-  same slot. An event that never moves can't be made up, so it only has Didn't happen or Cancel.
+- **Didn't happen** (started) or **Do it later** (coming up, or you're on your way): the solver re-plans it, after the time it is now and never
+  back into the same slot. An event that never moves can't be made up, so it only has Didn't happen or Cancel.
 - **Cancel**: it's off, just that day, and isn't made up. Its time is free for other events.
 - **It happened after all** (started) or **Put it back** (coming up) reverses either.
-- **Next →** makes the next event current. **Make current** does that for the event you clicked. **Now**, between the
-  arrows, brings the current event into view. **Follow the clock** (in ⋯) lets your computer's clock decide instead.
+- **Now**, between the arrows, brings the current event into view.
 - **Drag** an event that hasn't started to say where you want it that day. The solver aims for there, but it can still shift, shorten or
   drop it for something more important, right away if the spot is taken. Drag the current event if it began at another time, or hasn't
   begun yet.
@@ -106,11 +108,8 @@ The **Desiderata** page (in ⋯) shows your ideal week. Blue is priority (darker
 
 Each change edits only that event's lines in `desiderata.toml` (your comments stay; a new name or date is also filled in where another event
 `follows` it), re-plans everything
-after the current event, and can be undone. If you've edited the file by hand since a change, undoing that change
+that's still to come, and can be undone. If you've edited the file by hand since a change, undoing that change
 is refused so your edit isn't lost.
-
-If the current event is behind your computer's clock, a change also re-plans the time in between. Undo takes that back; to
-catch up first, use **Follow the clock**.
 
 From the command line:
 

@@ -4,7 +4,7 @@
     cost(desiderata, live, now, plan) -> the number the planner minimizes
 
 `now` is text ("2026-12-14 16:00"). Overlaps the app allows:
-  - Anything the user fixed in place (started, pinned, or a one-off at a set time) may overlap anything else that is.
+  - Anything the user fixed in place (started or on the way there, pinned, or a one-off at a set time) may overlap anything else that is.
   - An event that never moves may be overlapped by any of those that leaves some of it.
 Nothing else may overlap, travel included. Only time after `now` counts.
 """
@@ -61,16 +61,16 @@ def wants_around(desiderata, live, now, horizon_days):
     return wants
 
 
-def followed(id, wants, old, new, now):
+def followed(id, wants, old, new, now, leaving):
     """For an event that comes after another one that's planned: (when that one should be over, when it is), travel included."""
     x = wants[id]["follows"]
     if not x or not happened(new.get(x, {})):
         return None
     w = wants.get(x, {"after": 0})
     over = at(new[x]["end"]) + w["after"]
-    if x not in wants or w["fixed"] or is_kept(old.get(x), now):
+    if x not in wants or w["fixed"] or is_kept(old.get(x), now, leaving):
         return over, over
-    first = followed(x, wants, old, new, now)
+    first = followed(x, wants, old, new, now, leaving)
     return (first[0] + w["before"] if first else w["ideal"]) + w["full"] + w["after"], over
 
 
@@ -78,9 +78,18 @@ def happened(e):
     return "start" in e and e.get("happened", True)
 
 
-def is_kept(e, now):
-    """Started, or pinned: the planner has no say."""
-    return e is not None and happened(e) and (at(e["start"]) <= now or e.get("pinned", False))
+def is_kept(e, now, leaving):
+    """Started, on the way there, or pinned: the planner has no say."""
+    return e is not None and happened(e) and (at(e["start"]) <= now or e["id"] in leaving or e.get("pinned", False))
+
+
+def on_the_way(desiderata, live, now):
+    """The ids of what you've left for but hasn't started. You can't have left while something that started before still goes on, its way back included."""
+    travel = {ev["name"]: (length(ev.get("before", 0)), length(ev.get("after", 0))) for ev in desiderata["event"]}
+    around = lambda e: travel.get(e["id"].rsplit("@", 1)[0], (0, 0))
+    coming = [(e["id"], at(e["start"]) - around(e)[0]) for e in live if happened(e) and at(e["start"]) > now]
+    return {id for id, leave in coming if leave <= now
+            and not any(at(e["end"]) + around(e)[1] > leave for e in live if happened(e) and at(e["start"]) <= now)}
 
 
 def hit(a, b):
@@ -98,7 +107,7 @@ def covered(span, others):
 def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
     """missed_slots: (id, start, end) of misses from earlier solves, which must never be used again either."""
     now = at(now)
-    wants = wants_around(desiderata, live, now, horizon_days)
+    wants, leaving = wants_around(desiderata, live, now, horizon_days), on_the_way(desiderata, live, now)
     old, new = {e["id"]: e for e in live}, {e["id"]: e for e in plan}
     slots = list(missed_slots) + [(e["id"], e["start"], e["end"]) for e in live if "start" in e and not happened(e)]
     broken = []
@@ -121,7 +130,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
     # The record
     for id, e in old.items():
         w = wants.get(id)
-        if is_kept(e, now) and new.get(id) != e:
+        if is_kept(e, now, leaving) and new.get(id) != e:
             object_to("kept", f"{e} became {new.get(id)}")
         elif "start" in e and not happened(e) and (w["fixed"] or e.get("cancelled") if w else at(e["start"]) <= now) and new.get(id) != e:
             object_to("miss forgotten", f"{e} became {new.get(id)}")
@@ -137,7 +146,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
         due = now <= w["ideal"] <= now + horizon_days * 1440
         under_way = w["fixed"] and w["ideal"] < now < w["ideal"] + w["full"] and id not in old
         # an event that never moves, now wanted at a time already gone, has nowhere to go
-        pending = id in old and w["ideal"] < now and not (w["fixed"] and happened(old[id]) and not is_kept(old[id], now))
+        pending = id in old and w["ideal"] < now and not (w["fixed"] and happened(old[id]) and not is_kept(old[id], now, leaving))
         if (due or under_way or pending) and id not in new:
             object_to("missing", id)
 
@@ -150,7 +159,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
     travel = {ev["name"]: (length(ev.get("before", 0)), length(ev.get("after", 0))) for ev in desiderata["event"]}
     for id, e in new.items():
         w, was = wants.get(id), old.get(id)
-        kept = is_kept(was, now)
+        kept = is_kept(was, now, leaving)
         if w is None and e != was:
             object_to("not wanted", e)
         if not kept and "start" in e and not happened(e) and e != was:
@@ -166,7 +175,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
                 if s < now and not assumed:
                     object_to("in the past", e)
             else:
-                other = followed(id, wants, old, new, now)
+                other = followed(id, wants, old, new, now, leaving)
                 if other and s - w["before"] < other[1]:
                     object_to("too early", f"{e} comes after {new[w['follows']]}")
                 if (s - w["before"] - other[1] if other else abs(s - w["ideal"])) > w["slide"]:
@@ -230,16 +239,17 @@ def cost(desiderata, live, now, plan, horizon_days=14):
     One that comes after another has moved if it starts later than right after that one's usual time; and instead of the last
     plan, what counts is how long it waits once that one is over."""
     now, old, total = at(now), {e["id"]: e for e in live}, 0
-    wants, new = wants_around(desiderata, live, now, horizon_days), {e["id"]: e for e in plan}
+    wants, leaving = wants_around(desiderata, live, now, horizon_days), on_the_way(desiderata, live, now)
+    new = {e["id"]: e for e in plan}
     for e in plan:
         w, was = wants.get(e["id"]), old.get(e["id"], {})
-        if w is None or is_kept(was, now) or was.get("cancelled") or w["fixed"] and (w["ideal"] <= now or was.get("happened") is False):
+        if w is None or is_kept(was, now, leaving) or was.get("cancelled") or w["fixed"] and (w["ideal"] <= now or was.get("happened") is False):
             continue  # nothing was decided
         if not happened(e):
             total += w["priority"] * 20000
             continue
         s, t = at(e["start"]), at(e["end"])
-        if other := followed(e["id"], wants, old, new, now):
+        if other := followed(e["id"], wants, old, new, now, leaving):
             should, over = other
             total += w["priority"] * (max(0, s - w["before"] - should) + 2 * (w["full"] - (t - s))) + s - w["before"] - over
             continue

@@ -7,8 +7,8 @@ Time is a line, not a repeating week. Entries are named and timed by date (judo@
 `--horizon` days; weeks exist only in how you display the result.
 
 Rules for the live file:
-  - An entry that has started (start <= now) is a fact: the solver copies it unchanged.
-    Edit its `end` if it ran long; set `happened = false` if it didn't happen.
+  - An entry that has begun is a fact: the solver copies it unchanged. It begins when you leave for it (`before`), unless
+    something that started earlier ran into that. Edit its `end` if it ran long; set `happened = false` if it didn't happen.
   - A missed flexible entry goes back into the pool and is re-placed after `now` if its slide
     allows, even past a weekend, but never back into the slot it missed. Setting `happened = false`
     on a future entry skips it the same way. A missed fixed entry stays recorded as missed.
@@ -92,9 +92,25 @@ def expand(desiderata, first, last):
     return list(occs.values())
 
 
-def kept(e, now):
-    """Whether the solver has no say in this entry: it started, or you pinned it."""
-    return "start" in e and e.get("happened", True) and (clock(e["start"]) <= now or e.get("pinned", False))
+def travel(e, events):
+    """From leaving for an entry to being back. events: the desiderata's, normalized, by name."""
+    o = events.get(e["id"].rsplit("@", 1)[0], {"before": 0, "after": 0})
+    return clock(e["start"]) - o["before"], clock(e["end"]) + o["after"]
+
+
+def begun(desiderata, live, now):
+    """The ids of the entries that have begun. You're on your way to one from when you leave for it, unless something that
+    started earlier ran into that: then you haven't left."""
+    events = {e["name"]: e for e in map(normalize, desiderata["event"])}
+    planned = [e for e in live if "start" in e]
+    started = [e for e in planned if clock(e["start"]) <= now]
+    back = max((travel(e, events)[1] for e in started if e.get("happened", True)), default=0)
+    return {e["id"] for e in started} | {e["id"] for e in planned if e.get("happened", True) and back <= travel(e, events)[0] <= now}
+
+
+def kept(e, under_way):
+    """Whether the solver has no say in this entry: it has begun (see above), or you pinned it."""
+    return "start" in e and e.get("happened", True) and (e["id"] in under_way or e.get("pinned", False))
 
 
 def that_day(o, e):
@@ -117,7 +133,7 @@ def entry(o, e, not_before, **where):
 
 def solve(desiderata, live, now, horizon_days=14, log=print):
     m = cp_model.CpModel()
-    prev = {e["id"]: e for e in live}
+    prev, under_way = {e["id"]: e for e in live}, begun(desiderata, live, now)
     footprints, blocked, gaps, kept_starts, cost, placed, out = [], [], {}, {}, [], [], []
     horizon_end = now + horizon_days * 1440
 
@@ -129,25 +145,22 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
     pad = timedelta(days=math.ceil(reach / 1440))
     still_to_come = lambda t: t is not None and clock(t) > now
     postponed = [date.fromisoformat(e["id"].rsplit("@", 1)[1]) for e in live
-                 if not kept(e, now) and (still_to_come(e.get("start")) or still_to_come(e.get("wanted_start")))]
-    ahead = [d for e in live if not kept(e, now) for d in (e["id"].rsplit("@", 1)[1], e.get("wanted_start", "")[:10]) if d]
+                 if not kept(e, under_way) and (still_to_come(e.get("start")) or still_to_come(e.get("wanted_start")))]
+    ahead = [d for e in live if not kept(e, under_way) for d in (e["id"].rsplit("@", 1)[1], e.get("wanted_start", "")[:10]) if d]
     order, followed = turns(desiderata), {e["follows"] for e in map(normalize, desiderata["event"]) if e["follows"]}
     ahead += [id.rsplit("@", 1)[1] for id in (*order, *followed)]
     last = max([today + timedelta(days=horizon_days)] + [date.fromisoformat(d) for d in ahead]) + pad
     occs = [that_day(o, prev.get(o["id"])) for o in expand(desiderata, min(postponed + [today - pad]), last)]
     occs.sort(key=lambda o: order.get(o["id"], 0))  # what comes after another one, after it
 
-    # What started, what's pinned, and one-offs at a set time stay where they are, whatever they run into. An event that
+    # What has begun, what's pinned, and one-offs at a set time stay where they are, whatever they run into. An event that
     # never moves gives up only the time they take (a dentist during work doesn't cancel work); it's dropped if one covers it all.
     events = {o["name"]: o for o in map(normalize, desiderata["event"])}
-    def travel(e):  # from leaving for it to being back
-        o = events.get(e["id"].rsplit("@", 1)[0], {"before": 0, "after": 0})
-        return clock(e["start"]) - o["before"], clock(e["end"]) + o["after"]
-    cuts = [travel(e) for e in live if kept(e, now)]
+    cuts = [travel(e, events) for e in live if kept(e, under_way)]
     # What others can come after: when it's over, travel included (as wanted, as planned, the latest), and whether it's on.
-    ends = {e["id"]: (t, t, t, None) for e in live if kept(e, now) for t in travel(e)[1:]}
+    ends = {e["id"]: (t, t, t, None) for e in live if kept(e, under_way) for t in travel(e, events)[1:]}
     cuts += [(o["ideal"] - o["before"], o["ideal"] + o["dur"] + o["after"]) for o in occs
-             if o["once"] and o["fixed"] and prev.get(o["id"], {}).get("happened", True) and not kept(prev.get(o["id"], {}), now)]
+             if o["once"] and o["fixed"] and prev.get(o["id"], {}).get("happened", True) and not kept(prev.get(o["id"], {}), under_way)]
 
     def cut_short(o, s, t):
         hits = [(lo, hi) for lo, hi in cuts if lo < t + o["after"] and s - o["before"] < hi]
@@ -166,8 +179,8 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
         e = prev.get(o["id"])
         missed = e is not None and not e.get("happened", True)
 
-        if e and kept(e, now):                                                  # 1. a fact or a pin: keep it
-            occupy(*travel(e))
+        if e and kept(e, under_way):                                            # 1. a fact or a pin: keep it
+            occupy(*travel(e, events))
             kept_starts.setdefault(o["name"], []).append(clock(e["start"]))
             out.append(e)
             continue
@@ -249,8 +262,8 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
     for e in live:
         if e["id"] in modeled:
             continue
-        if kept(e, now):
-            occupy(*travel(e))
+        if kept(e, under_way):
+            occupy(*travel(e, events))
             kept_starts.setdefault(e["id"].rsplit("@", 1)[0], []).append(clock(e["start"]))
             out.append(e)
         elif "start" in e and clock(e["start"]) <= now:  # an old miss

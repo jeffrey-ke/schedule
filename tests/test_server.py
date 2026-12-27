@@ -1,8 +1,10 @@
 """The web API: each edit is applied to live.toml, checked against the you-own-the-past rules, and re-solved."""
 import pathlib, tomllib
+from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 import server
+from conftest import python, set_clock
 from solve import clock
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "option-a.toml"
@@ -12,7 +14,8 @@ MON = "2026-12-14"
 @pytest.fixture
 def api(tmp_path):
     (tmp_path / "desiderata.toml").write_text(FIXTURE.read_text())  # a copy: some tests change it
-    server.S.update(desiderata=tmp_path / "desiderata.toml", live=tmp_path / "live.toml", simulated=clock(f"{MON} 00:00"), report=[])
+    server.S.update(desiderata=tmp_path / "desiderata.toml", live=tmp_path / "live.toml", report=[])
+    set_clock(f"{MON} 00:00")
     client = TestClient(server.app)
     client.post("/api/reset")
     server.undo_stack.clear()
@@ -30,15 +33,21 @@ def post(api, path, body, status=200):
     return r.json()
 
 
+def at(api, now):
+    """Later that day: the page asks for the state again."""
+    set_clock(now)
+    return api.get("/api/state").json()
+
+
 def test_state_marks_started_and_changed_entries(api):
-    s = post(api, "/api/now", {"now": f"{MON} 16:00"})
+    s = at(api, f"{MON} 16:00")
     work = entry(s, f"work@{MON}")
     assert work["started"] and not work["changed"] and work["before"] == 30
     assert not entry(s, f"judo@{MON}")["started"]
 
 
 def test_late_work_moves_the_judo_and_reports_it(api):
-    post(api, "/api/now", {"now": f"{MON} 16:00"})
+    at(api, f"{MON} 16:00")
     s = post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})
     judo = entry(s, f"judo@{MON}")
     assert judo["start"] == f"{MON} 18:15" and judo["changed"]
@@ -47,7 +56,7 @@ def test_late_work_moves_the_judo_and_reports_it(api):
 
 
 def test_you_own_the_past_and_the_solver_owns_the_future(api):
-    post(api, "/api/now", {"now": f"{MON} 16:00"})
+    at(api, f"{MON} 16:00")
     post(api, "/api/edit", {"id": f"judo@{MON}", "end": f"{MON} 19:00"}, 400)      # not started: can't set its end
     post(api, "/api/edit", {"id": f"judo@{MON}", "start": f"{MON} 15:00", "end": f"{MON} 16:30"}, 400)   # into the past
     post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 07:00"}, 400)     # ends before it starts
@@ -55,7 +64,7 @@ def test_you_own_the_past_and_the_solver_owns_the_future(api):
 
 
 def test_a_started_event_can_have_begun_at_another_time(api):
-    post(api, "/api/now", {"now": f"{MON} 16:00"})
+    at(api, f"{MON} 16:00")
     s = post(api, "/api/edit", {"id": f"work@{MON}", "start": f"{MON} 09:00"})
     work = entry(s, f"work@{MON}")
     assert (work["start"], work["end"], work["pinned"]) == (f"{MON} 09:00", f"{MON} 16:30", False)
@@ -67,12 +76,12 @@ def test_a_started_event_can_have_begun_at_another_time(api):
 
 
 def test_still_up_past_bedtime(api):
-    post(api, "/api/now", {"now": "2026-12-15 00:30"})  # the plan thinks sleep began at 22:00
+    at(api, "2026-12-15 00:30")  # the plan thinks sleep began at 22:00
     s = post(api, "/api/edit", {"id": f"sleep@{MON}", "start": "2026-12-15 01:00"})
     sleep = entry(s, f"sleep@{MON}")
     assert (sleep["start"], sleep["end"]) == ("2026-12-15 01:00", "2026-12-15 07:00")
     assert sleep["pinned"] and not sleep["started"]
-    s = post(api, "/api/now", {"now": "2026-12-15 12:00"})  # and it stays that way
+    s = at(api, "2026-12-15 12:00")  # and it stays that way
     s = post(api, "/api/edit", {"id": "work@2026-12-15", "end": "2026-12-15 17:00"})
     assert entry(s, f"sleep@{MON}")["start"] == "2026-12-15 01:00"
 
@@ -110,7 +119,7 @@ def test_an_event_that_never_moves_stays_exactly_where_you_drag_it(api):
 
 
 def test_didnt_happen_and_undo(api):
-    post(api, "/api/now", {"now": "2026-12-15 22:00"})
+    at(api, "2026-12-15 22:00")
     s = post(api, "/api/edit", {"id": "chess@2026-12-15", "happened": False})
     assert entry(s, "chess@2026-12-15")["happened"] is False
     s = post(api, "/api/edit", {"id": "chess@2026-12-15", "happened": True})
@@ -118,7 +127,7 @@ def test_didnt_happen_and_undo(api):
 
 
 def test_start_over_keeps_a_backup(api):
-    post(api, "/api/now", {"now": f"{MON} 16:00"})
+    at(api, f"{MON} 16:00")
     post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})
     s = post(api, "/api/reset", {})
     assert entry(s, f"work@{MON}")["end"] == f"{MON} 16:30"
@@ -129,39 +138,70 @@ def read_entries():
     return {e["id"]: str(e) for e in tomllib.loads(server.S["live"].read_text())["entry"]}
 
 
-def test_changing_now_only_moves_the_line(api):
+def test_time_passing_only_moves_the_line(api):
     before = read_entries()
-    s = post(api, "/api/now", {"now": f"{MON} 17:00"})
+    s = at(api, f"{MON} 17:00")
     assert s["now"] == f"{MON} 17:00" and entry(s, f"work@{MON}")["started"]
     assert before.items() <= read_entries().items()  # no re-plan: at most, a day that came within reach was added
     s = post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})  # the next edit re-plans from 17:00
     assert entry(s, f"judo@{MON}")["start"] == f"{MON} 16:45"  # judo began before 17:00: it's in the past now
 
 
-def test_real_time_when_nothing_is_simulated(api):
-    s = post(api, "/api/now", {"now": None})
-    assert s["simulated"] is False and s["now"] != f"{MON} 00:00"
-    s = post(api, "/api/now", {"now": f"{MON} 16:00"})
-    assert s["simulated"] is True and s["now"] == f"{MON} 16:00"
-    assert api.get("/api/state").json()["now"] == f"{MON} 16:00"  # a simulated time stays put
+def test_the_time_is_the_computers_and_nothing_in_the_app_changes_it(api, monkeypatch):
+    monkeypatch.setattr(server, "current_now", python["now"])
+    before, s, after = datetime.now(), api.get("/api/state").json(), datetime.now()
+    assert f"{before:%Y-%m-%d %H:%M}" <= s["now"] <= f"{after:%Y-%m-%d %H:%M}"
+    assert api.post("/api/now", json={"now": f"{MON} 16:00"}).status_code in (404, 405)
+
+
+def test_doing_it_later_means_later_than_the_time_it_is(api):
+    """Even if the plan is hours behind: three things were due around noon, and none of them happened."""
+    for name, when, priority in [("painting", "12:00", 50), ("laundry", "13:00", 40), ("letters", "14:00", 30)]:
+        add(api, {**NEAR, "name": name, "when": [f"2026-12-19 {when}"], "minutes": 60, "min_minutes": 60, "priority": priority})
+    at(api, "2026-12-19 14:35")
+    for name in ("painting", "laundry", "letters"):
+        s = post(api, "/api/edit", {"id": f"{name}@2026-12-19", "happened": False})
+    assert all(entry(s, f"{name}@2026-12-19")["start"] >= "2026-12-19 14:35" for name in ("painting", "laundry", "letters"))
 
 
 def test_skipping_a_coming_up_event_replans_it_elsewhere(api):
-    post(api, "/api/now", {"now": f"{MON} 16:00"})
+    at(api, f"{MON} 16:00")
     s = post(api, "/api/edit", {"id": f"judo@{MON}", "happened": False})
     judo = entry(s, f"judo@{MON}")
     assert judo["happened"] and clock(judo["start"]) >= clock(f"{MON} 18:15")  # placed again, after its old slot
 
 
-def test_current_event_counts_as_started(api):
-    s = post(api, "/api/now", {"now": f"{MON} 16:45"})  # "current event: judo" puts now at its start
+def test_an_event_has_begun_once_you_leave_for_it(api):
+    """judo is at 16:45, with 15 minutes of travel."""
+    judo, started = f"judo@{MON}", lambda hm: entry(at(api, f"{MON} {hm}"), f"judo@{MON}")["started"]
+    assert [started(hm) for hm in ("16:29", "16:30", "16:45")] == [False, True, True]
+    at(api, f"{MON} 16:40")
+    s = post(api, "/api/edit", {"id": "yoga@2026-12-20", "pinned": True})
+    assert entry(s, judo)["start"] == f"{MON} 16:45"
+    s = post(api, "/api/edit", {"id": judo, "end": f"{MON} 18:45"})  # it can already be made longer
+    assert (entry(s, judo)["start"], entry(s, judo)["end"]) == (f"{MON} 16:45", f"{MON} 18:45")
+    s = post(api, "/api/edit", {"id": judo, "start": f"{MON} 17:00", "end": f"{MON} 18:30"})  # or later: you haven't left
+    assert entry(s, judo)["start"] == f"{MON} 17:00" and not entry(s, judo)["started"] and s["undo"] == "move judo"
+    post(api, "/api/undo", {})
+    s = post(api, "/api/edit", {"id": judo, "happened": False})
+    assert entry(s, judo)["start"] >= f"{MON} 18:45" and s["undo"] == "do judo later"
+
+
+def test_work_running_late_means_you_havent_left(api):
+    at(api, f"{MON} 16:40")
+    s = post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})
+    assert entry(s, f"judo@{MON}")["start"] == f"{MON} 18:15" and not entry(s, f"judo@{MON}")["started"]
+
+
+def test_an_event_that_started_can_run_late(api):
+    s = at(api, f"{MON} 16:45")
     assert entry(s, f"judo@{MON}")["started"]
     s = post(api, "/api/edit", {"id": f"judo@{MON}", "end": f"{MON} 18:45"})  # so it can run late
     assert entry(s, f"judo@{MON}")["end"] == f"{MON} 18:45"
 
 
 def test_undo_and_redo_restore_the_whole_plan(api):
-    post(api, "/api/now", {"now": f"{MON} 08:00"})
+    at(api, f"{MON} 08:00")
     before = server.S["live"].read_text()
     s = post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})
     after = server.S["live"].read_text()
@@ -172,23 +212,26 @@ def test_undo_and_redo_restore_the_whole_plan(api):
     assert server.S["live"].read_text() == after
 
 
-def test_undo_covers_the_current_event_and_start_over(api):
-    post(api, "/api/now", {"now": f"{MON} 08:00"})
+def test_undo_covers_start_over_and_leaves_the_time_alone(api):
+    at(api, f"{MON} 08:00")
     post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 18:00"})
-    post(api, "/api/now", {"now": f"{MON} 18:15"})
+    at(api, f"{MON} 18:15")
     post(api, "/api/reset", {})
     s = post(api, "/api/undo", {})
     assert entry(s, f"work@{MON}")["end"] == f"{MON} 18:00" and s["now"] == f"{MON} 18:15"
-    assert post(api, "/api/undo", {})["now"] == f"{MON} 08:00"
+    s = post(api, "/api/undo", {})
+    assert entry(s, f"work@{MON}")["end"] == f"{MON} 16:30" and s["now"] == f"{MON} 18:15"
 
 
 def test_undo_with_nothing_to_undo_and_a_new_edit_clears_redo(api):
     post(api, "/api/undo", {}, 400)
-    post(api, "/api/now", {"now": f"{MON} 08:00"})
+    pin = {"id": f"judo@{MON}", "pinned": True}
+    post(api, "/api/edit", pin)
     post(api, "/api/undo", {})
-    post(api, "/api/now", {"now": f"{MON} 16:45"})
+    post(api, "/api/edit", {"id": "yoga@2026-12-20", "pinned": True})
     post(api, "/api/redo", {}, 400)
-    post(api, "/api/now", {"now": f"{MON} 16:45"})  # no change: not recorded
+    post(api, "/api/edit", {"id": "yoga@2026-12-20", "pinned": True})  # no change: not recorded
+    at(api, f"{MON} 16:45")  # nor is time passing
     assert len(server.undo_stack) == 1
 
 
@@ -198,7 +241,7 @@ def test_a_rejected_edit_is_not_recorded(api):
 
 
 def test_start_over_midday_keeps_todays_earlier_events(api):
-    post(api, "/api/now", {"now": f"{MON} 16:45"})
+    at(api, f"{MON} 16:45")
     s = post(api, "/api/reset", {})
     assert entry(s, f"work@{MON}")["start"] == f"{MON} 08:00" and s["now"] == f"{MON} 16:45"
     assert entry(s, f"judo@{MON}")["start"] == f"{MON} 16:45"
@@ -281,7 +324,7 @@ def test_fixed_events_carry_no_priority(want):
 
 
 def test_renaming_keeps_the_log_and_the_pins(api, want):
-    post(api, "/api/now", {"now": f"{MON} 09:00"})
+    at(api, f"{MON} 09:00")
     post(api, "/api/edit", {"id": f"work@{MON}", "end": f"{MON} 17:30"})
     s = want("work", name="job")
     assert entry(s, f"job@{MON}")["end"] == f"{MON} 17:30"
@@ -338,7 +381,7 @@ def test_start_over_keeps_one_offs(api, want):
 
 
 def test_as_near_as_possible_to_a_past_time_means_from_now(api, want):
-    post(api, "/api/now", {"now": f"{MON} 16:45"})
+    at(api, f"{MON} 16:45")
     s = add(api, NEAR)
     assert next(w for w in s["desiderata"] if w["name"] == "errand")["when"] == [f"{MON} 16:45"]
     assert entry(s, f"errand@{MON}")["start"] > f"{MON} 16:45"
@@ -355,7 +398,7 @@ def test_a_one_off_beyond_the_horizon_is_shown_but_not_planned(api, want):
 def test_a_one_off_thats_over_leaves_the_list_and_frees_its_name(api, want):
     add(api, ONCE)
     add(api, {**ONCE, "when": ["2026-12-17 14:00"]}, 400)  # still coming up
-    s = post(api, "/api/now", {"now": "2026-12-15 16:45"})
+    s = at(api, "2026-12-15 16:45")
     assert not any(w["name"] == "dentist" for w in s["desiderata"])
     add(api, {**ONCE, "when": ["2026-12-15 20:00"]}, 400)  # same day: it would be the same entry
     s = add(api, {**ONCE, "when": ["2026-12-17 14:00"]})

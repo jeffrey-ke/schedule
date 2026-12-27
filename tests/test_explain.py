@@ -5,7 +5,7 @@ import conftest
 import explain
 from solve import clock
 
-EMPTY = {"desiderata": "", "live": None, "backup": None, "simulated": None, "report": [], "undo": [], "redo": []}
+EMPTY = {"desiderata": "", "live": None, "backup": None, "report": [], "undo": [], "redo": []}
 SUN = "2026-12-27"
 WEEK = """
 [[event]]
@@ -42,7 +42,7 @@ def lived(steps, desiderata=WEEK, since=f"{SUN} 00:00"):
 
 def said(state, record):
     text = "\n".join(explain.explain({"wrong": "it moved", "at": f"{SUN} 12:00", "version": "abc1234", "errors": [], "screen": {"text": "Schedule"},
-                                      "steps": record, **{k: state[k] for k in ("desiderata", "live", "simulated")}}))
+                                      "steps": record, **{k: state[k] for k in ("desiderata", "live")}}))
     return {part.split("  ")[0]: part for part in text.split("\n\n")}
 
 

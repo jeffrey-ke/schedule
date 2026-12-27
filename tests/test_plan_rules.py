@@ -446,6 +446,13 @@ def test_it_follows_when_the_other_runs_long_or_is_done_later():
         (f"{MON} 19:00", f"{MON} 21:00"), (f"{MON} 21:00", f"{MON} 21:30")]
 
 
+@pytest.mark.parametrize("ends, starts", [("19:00", "19:15"), ("19:30", "19:45")], ids=["on the way", "the first one runs late"])
+def test_you_only_leave_for_it_once_the_other_one_is_over(ends, starts):
+    first, then = FIRST, {**THEN, "before": "15m"}
+    live = edit(list(day_of(first, then).values()), {f"laundry@{MON}": {"end": f"{MON} {ends}"}})
+    assert day_of(first, then, now=f"{MON} 19:05", live=live)[f"folding@{MON}"]["start"] == f"{MON} {starts}"
+
+
 def test_the_travel_of_both_comes_between():
     out = day_of({**FIRST, "after": "20m"}, {**THEN, "before": "15m"})
     assert spans(out, "folding") == [(f"{MON} 19:35", f"{MON} 20:05")]

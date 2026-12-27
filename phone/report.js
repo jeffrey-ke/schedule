@@ -13,13 +13,13 @@ const HTML = `<dialog id="report">
 
 export async function report(at) {
   const screen = { page: location.pathname, width: innerWidth, height: innerHeight, text: document.body.innerText };  // before this covers it
-  const { desiderata, live, simulated } = await get("state") ?? {}, steps = await get("log") ?? [];
+  const { desiderata, live } = await get("state") ?? {}, steps = await get("log") ?? [];
   const errors = JSON.parse(localStorage.problems ?? "[]");
   document.body.insertAdjacentHTML("beforeend", HTML);
   const dialog = document.getElementById("report"), [share, copy, close] = dialog.querySelectorAll("button");
   const text = () => {  // a step on each line
     const wrong = dialog.querySelector("textarea").value;
-    const head = JSON.stringify({ wrong, at, version: VERSION, browser: navigator.userAgent, screen, errors, simulated, desiderata, live }, null, 1);
+    const head = JSON.stringify({ wrong, at, version: VERSION, browser: navigator.userAgent, screen, errors, desiderata, live }, null, 1);
     return `${head.slice(0, -2)},\n "steps": [\n${steps.map(s => JSON.stringify(s)).join(",\n")}\n]}\n`;
   };
   const doing = (action, done) => () => action().then(() => done, e => `That didn't work: ${e.message}`)
