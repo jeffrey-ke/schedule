@@ -145,6 +145,9 @@ node phone/build.mjs                  # puts it all in phone/dist, a folder any 
   one and why.
 - **Save a copy** (in ⋯) saves both files elsewhere, such as in Files. Deleting the page's data deletes the schedule, so keep a copy.
 - **Open a copy** replaces what's there with files you saved; undo brings it back. Rules alone are planned from now.
+- **Report a problem** (in ⋯) is for when something moved that shouldn't have, or looks wrong. Say what you expected, then share or copy the file it makes
+  and give it to Claude in a chat. It has your schedule and your last 100 changes in it, so never put it in a GitHub issue: those are public. The phone keeps
+  that record by itself, sends it nowhere, and nothing is made until you ask.
 - **Held upright** it shows one day. Tap a day, or swipe to the next one; swipe the row of days for another week. **Now** goes back to the
   current event. Turned sideways it shows the week.
 - **Tap** an event for what you can do with it, and for handles on its edges to drag. **Hold** an event, or empty space, then drag to move
@@ -158,6 +161,9 @@ node phone/build.mjs                  # puts it all in phone/dist, a folder any 
 
 It's published at https://jeffrey-ke.github.io/schedule/: each change merged into `main` is tested, built and put there by GitHub
 (`.github/workflows/check-and-publish.yml`).
+
+To read a report: `uv run python tests/explain.py "schedule report 2026-12-14.txt"`. It lists each change, what it moved, and why: the rule that kept an
+event from staying where it was, or what staying would have cost.
 
 An iPhone needs it at an `https` address: at a plain `http` one, iOS 27 runs the planner about 30 times slower.
 

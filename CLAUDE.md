@@ -10,6 +10,12 @@ Read DESIGN.md before changing code: the principles, each part's interface, and 
   cloud session ready; `.githooks/pre-commit` runs the tests (give it 10 minutes), `pre-push` looks for private things. Never go around them.
   A new clone needs `git config core.hooksPath .githooks`.
 
+## A problem report
+
+The phone's **Report a problem** makes `schedule report <date>.txt`, or the same as pasted text. It holds the owner's real schedule: keep it outside this folder,
+and put none of its names, times or text in an issue, a pull request, a commit or a test. Read it with `uv run python tests/explain.py <file>` (pasted text that's
+long can be read as it is), say in plain words what happened, then rebuild it with invented events.
+
 ## Fixing something
 
 The owner is often on their phone, and not a programmer: use plain words, and keep it short.

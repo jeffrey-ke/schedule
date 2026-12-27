@@ -26,6 +26,8 @@ For whoever changes this next. README.md says what the app does; this says what 
 | State | `GET /api/state` (`view`) | Everything a page draws. Keeps the plan 14 days ahead (`extend`); that isn't an operation | `test_operations.py` |
 | Phone version (`phone/app.js`) | `operate(state, path, body, { now, solver }) -> { state, status, body }` | `server.py` and `solve.py` in JavaScript, for a page without a server. Same requests, same replies, same text in both files; also `/api/files` and `/api/open`, for copies of them. No files, clock or network; the state is one JSON value, never changed in place | all the planner and API tests run on it too (`conftest.py`); `test_phone.py` compares the two |
 | Phone storage (`phone/worker.js`, `page.js`) | `fetch("/api/...")`, as with the server | The pages don't know there's no server. A change is saved, with its last 100 undo steps, before it's answered; one that can't be saved isn't made. Tabs take turns | `test_phone_page.py`: every test of `test_browser.py` on the built files, then its own |
+| Record (`phone/record.js`, `report.js`) | `finished(step, before, reply)`; **Report a problem** | The last 100 requests that changed something or went wrong, each with what it changed, found by comparing before and after: no operation knows about it. The steps lead back from the files as they are. A request is noted before the work, so one that never finishes shows. It never gets in a change's way, works while the planner is stuck, and leaves the phone only when you share it | `test_phone_page.py` |
+| Reading a report (`tests/explain.py`) | `explain(report) -> lines` | Says what each change moved, and why, by planning it again with the event held in place | `test_explain.py` |
 | On a phone (`handheld.js`, `handheld.css`) | `view()`, `drawDays(now)`, `showEdges()`, `uncover()`; asks the page `toDay(date)` | Narrow (up to 600 px): one day, every panel at the bottom, all in reach of a thumb, and the card above the keyboard. Why a change on the card was refused is always in sight. Sideways (up to 500 px high): the week, with one row above it. Any touch screen: a finger that moves before it has been still for `HOLD` scrolls or swipes, and never changes anything. Wider pages used with a mouse are untouched by it | `test_narrow.py`, at two iPhone sizes |
 | Colors (`index.html`) | `color(e)`, given out again at each render (`giveColors`) | One color per name, up to 16 names, and the same after a reload. Worked out from the names alone: no file, request or reply mentions it | `test_browser.py` |
 | Offline (`phone/offline.js`) | A service worker; `build.mjs` gives it the list of files, with checksums | The app opens without a signal. An open page never gets files of two versions, and a version that isn't all there is never used | `test_phone_page.py`, on a server that goes away |
@@ -47,6 +49,7 @@ Start over                 startOver -> run("/api/reset") -> server.reset -> fre
                              all but set_now: -> resolve -> solve -> write(live.toml)
                              all: -> done (undo step) -> view -> state -> render
 On the phone               page.js: fetch -> ask -> worker.js: answer -> app.js: operate (what server.py does above) -> saved -> reply
+                             answer also notes each request before and after (record.js), which report.js reads
 Undo / redo                history_ -> run -> server.step: puts the files back; nothing is re-solved
 Reading, every minute      run("/api/state") -> extend (only when a day comes within reach) -> view -> render
 ```
@@ -86,6 +89,7 @@ Reading, every minute      run("/api/state") -> extend (only when a day comes wi
 - The pages' own JavaScript also knows the day names, the sets (`daily`, `weekdays`) and how to read lengths.
 - iPhones differ from the tests' browsers around choosing files: the picker's input stays on the page while it's open (`choose` in `phone/page.js`),
   a file may not be on the device yet, and coming back can refresh the page. Whatever goes wrong there has to be said on screen.
+- What goes wrong unexpectedly reaches the record only as an error nobody catches. Code that catches one and carries on should pass it to `reportError`.
 - A file the phone version needs has to be copied by `phone/build.mjs`, through `add`: that's also the list `offline.js` keeps.
 - `phone/build.mjs` rewrites a few addresses in the pages, and stops if one is no longer there.
 - FullCalendar comes from a CDN: no internet, no calendar (the phone version has its own copy). The browser tests use the copy in `tests/fixtures/`.

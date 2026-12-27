@@ -6,3 +6,4 @@ __pycache__/
 # the owner's schedule, and copies of it: this repository is public
 desiderata*.toml
 live*.toml
+schedule report*

@@ -152,7 +152,7 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
                 if not w["least"] <= t - s <= w["full"]:
                     object_to("length", e)
                 if s - w["before"] < now:
-                    object_to("in the past", e)
+                    object_to("in the past", f"{e}, with {w['before']} min of travel before it")
             if any(id == i and hit((s, t), (at(a), at(b))) for i, a, b in slots):
                 object_to("missed slot", e)
         kind = ("exact" if w and w["fixed"] and w["once"] else "pin" if kept and e.get("pinned") else
