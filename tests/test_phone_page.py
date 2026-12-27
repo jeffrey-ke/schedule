@@ -301,7 +301,7 @@ def test_where_it_cant_share_a_copy_is_downloaded(app):
         if len(got) == 2:
             break
         app.page.wait_for_timeout(50)
-    assert sorted(got) == [f"desiderata {MON}.toml", f"live {MON}.toml"]
+    assert sorted(name.replace("_", " ") for name in got) == [f"desiderata {MON}.toml", f"live {MON}.toml"]  # WebKit on Linux says _
 
 
 def test_opening_a_copy_can_be_undone(app):
