@@ -73,12 +73,12 @@ body { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   #close { min-width: 44px; margin: -10px -10px -10px 0; }
   #sentence button { min-height: 0; }
   #picker { scroll-margin-bottom: 76px; }  /* above the foot */
-  #card input:not([type=range]) { font-size: 16px; }
+  #card input:not([type=range]), #card select { font-size: 16px; }
   #card #name { font-size: 24px; }
   #priority { height: 44px; }
   .days { flex: 1; }
   .days button { flex: 1; font-size: 14px; }
-  #oncePicker input, #answers input { min-height: 44px; }
+  #oncePicker input, #oncePicker select, #answers input { min-height: 44px; }
 
   dialog { width: auto; max-width: calc(100vw - 24px); }
   #welcome button { width: 100%; margin-top: 8px; font-weight: 600; }

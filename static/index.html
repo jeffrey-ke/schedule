@@ -159,7 +159,7 @@ function dropped(info) {
   const { id, start, end } = info.event;
   if (id) return edit(id, { start: fmt(start), end: fmt(end) }, info.revert);
   if (fmt(start) < state.now) { info.revert(); return message("Can't move something into the past.", true); }
-  save(null, x => { x.when = [fmt(start)]; }, info.revert);  // the new one on the card
+  save(null, x => { x.when = [fmt(start)]; x.follows = null; }, info.revert);  // the new one on the card
 }
 
 // Move to…: with one day on screen there's no other to drag it to, so the next tap on a day (handheld.js) sends it there.
@@ -251,7 +251,8 @@ function outcome(event) {
 
 // Why it's on a later day than you asked for: "The longest free stretch until then is 1 hour. Let it shrink to fit it in sooner."
 function whyLater(event) {
-  const { mine, entries } = preview, asked = event.when[0] > state.now ? event.when[0] : state.now, date = s => column(s).slice(0, 10);
+  const { mine, entries } = preview, first = entries.find(e => e.id === event.follows), wanted = first?.start ? addMin(first.end, first.after) : event.when[0];
+  const asked = wanted > state.now ? wanted : state.now, date = s => column(s).slice(0, 10);
   if (event.fixed || !mine?.start || date(mine.start) <= date(asked)) return "";
   const minutes = (from, to) => (toDate(to) - toDate(from)) / 60000;
   const busy = entries.filter(e => e.start && e.happened && e.start < mine.start).map(e => [addMin(e.start, -e.before), addMin(e.end, e.after)]).sort();

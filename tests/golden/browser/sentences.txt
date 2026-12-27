@@ -32,7 +32,7 @@ Priority 1, below stretch.
 stretch
 Every Mon, Tue, Wed and Thu at 8pm, for 20 min.
 It can be skipped, but not moved. It can shrink to 10 min.
-Priority 5, below laundry and above walk.
+Priority 5, below ironing and above walk.
 
 dentist
 Once, exactly on Thursday, Dec 17 at 5pm, for 30 min.
@@ -47,4 +47,9 @@ Priority 50, below judo and above laundry.
 laundry
 Once, as soon as possible, for 1 hour.
 It can wait up to 7 days, but can't shrink.
-Priority 40, below errand and above stretch.
+Priority 40, below errand and above ironing.
+
+ironing
+Once, as soon as possible after call on Wednesday, Dec 16, for 20 min.
+It can wait up to 7 days, but can't shrink.
+Priority 30, below laundry and above stretch.

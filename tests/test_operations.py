@@ -170,7 +170,7 @@ def random_operation(rnd, state):
     at = fmt(now + rnd.randrange(-120, rnd.choice([4, 4, 40]) * DAY, 5))
     new = f"new{rnd.randrange(1000)}"
     kind = rnd.choice(["end", "end", "move", "move", "miss", "cancel", "unpin", "unpin", "pin", "want", "rename", "delete", "weekly",
-                       "exact", "near", "near", "reset"])
+                       "exact", "near", "near", "after", "after", "reset"])
     if kind == "end":
         return "edit", {"id": e["id"], "end": fmt(t + rnd.choice([-15, 15, 30, 60]))}, {e["name"]}
     if kind == "move":
@@ -182,7 +182,7 @@ def random_operation(rnd, state):
     if kind in ("pin", "unpin"):
         return "edit", {"id": e["id"], "pinned": kind == "pin"}, {e["name"]}
     if kind == "want":
-        change = rnd.choice([{"before": 30}, {"after": 45}, {"minutes": w["minutes"] + 30}, {"minutes": 5},
+        change = rnd.choice([*[{"fixed": False, "priority": 50, "slide": 7 * DAY, "follows": e["id"]}] * 3 * w["once"], {"before": 30}, {"after": 45}, {"minutes": w["minutes"] + 30}, {"minutes": 5},
                              {"fixed": True, "priority": None}, {"fixed": False, "priority": rnd.randint(1, 100), "slide": 120}])
         return "desiderata", {"name": w["name"], "event": {**w, **change}}, {w["name"]}
     if kind == "rename":
@@ -192,6 +192,8 @@ def random_operation(rnd, state):
         return "desiderata", {"name": w["name"], "event": None}, {w["name"]}
     if kind == "reset":
         return "reset", {}, {x["name"] for x in state["entries"]}
+    if kind == "after":
+        return "desiderata", {"name": None, "event": {**NEAR, "name": new, "priority": rnd.randint(1, 100), "follows": e["id"]}}, {new}
     base, when = {"weekly": (PIANO, [f"{day} {rnd.randrange(10, 22)}:15" for day in rnd.sample(DAYS, 2)]), "exact": (EXACT, [at]), "near": (NEAR, [at])}[kind]
     return "desiderata", {"name": None, "event": {**base, "name": new, "when": when}}, {new}
 
@@ -336,14 +338,14 @@ def test_the_state_describes_each_event_in_full(app):
     assert list(wants) == ["sleep", "work", "chess", "judo", "call", "tidying", "dentist"]  # in the file's order
     assert wants["judo"] == {"name": "judo", "when": ["Mon 16:45", "Wed 16:45", "Fri 16:45"], "minutes": 90, "min_minutes": 60,
                             "slide": 3 * DAY, "priority": 60, "fixed": False, "before": 15, "after": 30, "gap": 1200,
-                            "once": False} | {k: v for k, v in wants["judo"].items() if k not in FIELDS}
+                            "once": False, "follows": None} | {k: v for k, v in wants["judo"].items() if k not in FIELDS}
     call, work, dentist = wants["call"], wants["work"], wants["dentist"]
     assert (call["min_minutes"], call["before"], call["after"], call["gap"]) == (60, 0, 0, 0)  # the defaults, filled in
     assert work["fixed"] and work["priority"] is None and work["min_minutes"] == work["minutes"] == 510
     assert dentist["once"] and dentist["when"] == [f"{TUE} 14:00"]
 
 
-FIELDS = {"name", "when", "minutes", "min_minutes", "slide", "priority", "fixed", "before", "after", "gap", "once"}
+FIELDS = {"name", "when", "minutes", "min_minutes", "slide", "priority", "fixed", "before", "after", "gap", "once", "follows"}
 
 
 def test_a_moved_event_says_what_was_wanted(app):
@@ -554,8 +556,8 @@ def test_a_one_off_added_far_ahead_is_there_on_its_day(app):
 
 
 @pytest.mark.parametrize("event", [EXACT, NEAR, {**EXACT, "when": [f"{MON} 17:00"]}, {**NEAR, "minutes": 10 * 60, "min_minutes": 10 * 60, "slide": 0},
-                                   {**NEAR, "name": "judo"}, {**EXACT, "when": ["2026-12-01 14:00"]}],
-                         ids=["exact", "near", "over judo", "no room", "name taken", "past"])
+                                   {**NEAR, "name": "judo"}, {**EXACT, "when": ["2026-12-01 14:00"]}, {**NEAR, "follows": f"call@{TUE}"}],
+                         ids=["exact", "near", "over judo", "no room", "name taken", "past", "after another"])
 def test_a_preview_is_what_adding_does_and_changes_nothing(app, event):
     app.at(f"{MON} 16:00")
     app.do("edit", id=f"judo@{WED}", cancelled=True)
@@ -681,6 +683,107 @@ def test_after_moving_an_added_event_making_it_exact_keeps_it_there(app):
     assert app.want("errand", fixed=True, priority=None, slide=0).status_code == 200
     errand = next(e for e in app.state()["entries"] if e["name"] == "errand")
     assert (errand["start"], errand["end"], errand["fixed"]) == (f"{WED} 19:00", f"{WED} 19:30", True)
+
+
+# ---- An added event can come after another one
+
+FOLDING = {**NEAR, "name": "folding", "minutes": 30, "min_minutes": 30, "priority": 100}
+
+
+def folding(state):
+    return next(e for e in state["entries"] if e["name"] == "folding")
+
+
+def after(app, id, **changes):
+    r = app.add(FOLDING, follows=id, **changes)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def its_card(app):
+    return next(w for w in app.state()["desiderata"] if w["name"] == "folding")
+
+
+@pytest.mark.parametrize("id, before", [(f"call@{TUE}", 0), (f"chess@{TUE}", 10), ("errand@2026-12-14", 0)], ids=["weekly", "never moves", "added"])
+def test_an_event_can_come_after_any_other(app, id, before):
+    app.add(NEAR)
+    other = entry(app.state(), id)
+    s = after(app, id, before=before)
+    assert entry(s, id) == other  # it isn't moved for it, though that matters more
+    start = fmt(clock(other["end"]) + before)
+    assert folding(s)["start"] == start and folding(s)["id"] == f"folding@{start[:10]}"
+    assert (its_card(app)["follows"], its_card(app)["when"], its_card(app)["fixed"]) == (id, [start], False)
+
+
+def test_it_follows_the_other_one_wherever_that_goes(app):
+    after(app, f"call@{TUE}")
+    app.do("edit", id=f"call@{TUE}", start=f"{WED} 19:00", end=f"{WED} 20:00")
+    assert folding(app.state())["start"] == f"{WED} 20:00"
+    assert its_card(app)["follows"] == f"call@{TUE}"
+
+
+def test_it_still_comes_after_one_whose_name_or_time_changed(app):
+    app.add(NEAR, when=[f"{TUE} 19:00"], minutes=45, min_minutes=45)
+    after(app, f"errand@{TUE}")
+    app.want("errand", name="shopping")
+    assert its_card(app)["follows"] == f"shopping@{TUE}"
+    s = app.want("shopping", when=[f"{WED} 19:00"]).json()
+    assert its_card(app)["follows"] == f"shopping@{WED}"
+    assert folding(s)["start"] == entry(s, f"shopping@{WED}")["end"]
+    app.do("undo")
+    assert its_card(app)["follows"] == f"shopping@{TUE}"
+
+
+def test_it_still_comes_after_a_weekly_one_that_was_renamed(app):
+    after(app, f"call@{TUE}")
+    app.want("call", name="chat")
+    assert its_card(app)["follows"] == f"chat@{TUE}"
+
+
+@pytest.mark.parametrize("gone", [lambda app: app.do("edit", id=f"call@{TUE}", cancelled=True),
+                                  lambda app: app.do("desiderata", name="call", event=None)], ids=["cancelled", "deleted"])
+def test_it_stays_about_where_it_was_when_the_other_one_is_off(app, gone):
+    was = folding(after(app, f"call@{TUE}"))
+    assert folding(gone(app)) == was
+
+
+def test_dragging_it_asks_for_a_time_instead(app):
+    after(app, f"call@{TUE}")
+    s = app.do("edit", id=f"folding@{TUE}", start=f"{TUE} 17:00", end=f"{TUE} 17:30")
+    assert folding(s)["start"] == f"{TUE} 17:00" and its_card(app)["follows"] is None
+    s = app.want("folding", follows=f"call@{TUE}").json()  # and it can be put back behind it
+    assert folding(s)["start"] == f"{TUE} 19:00" and its_card(app)["follows"] == f"call@{TUE}"
+
+
+def test_an_added_event_can_be_made_to_come_after_another_and_no_longer(app):
+    app.add(EXACT)
+    s = app.want("dentist", fixed=False, priority=50, slide=DAY, follows=f"chess@{TUE}").json()
+    assert s["undo"] == "dentist: after chess, can move now" and entry(s, f"dentist@{TUE}")["start"] == f"{TUE} 21:00"
+    s = app.want("dentist", follows=None, when=[f"{WED} 19:00"]).json()
+    assert entry(s, f"dentist@{WED}")["start"] == f"{WED} 19:00" and b"follows" not in app.desiderata.read_bytes()
+
+
+def test_its_length_can_change_while_it_comes_after(app):
+    after(app, f"call@{TUE}")
+    s = app.want("folding", minutes=45, min_minutes=45).json()
+    assert span(folding(s)) == (clock(f"{TUE} 19:00"), clock(f"{TUE} 19:45")) and its_card(app)["follows"] == f"call@{TUE}"
+
+
+def test_start_over_keeps_what_comes_after_what(app):
+    after(app, f"call@{TUE}")
+    app.do("edit", id=f"call@{TUE}", start=f"{TUE} 18:30", end=f"{TUE} 19:30")
+    assert folding(app.do("reset"))["start"] == f"{TUE} 19:00"  # the call is back at 18:00
+
+
+def test_what_cant_come_after_is_refused_and_says_why(app):
+    assert_refused(app, lambda: app.add(FOLDING, follows=f"nothing@{TUE}"))
+    assert_refused(app, lambda: app.add(PIANO, follows=f"call@{TUE}"))  # every week
+    app.do("edit", id=f"call@{TUE}", cancelled=True)
+    assert_refused(app, lambda: app.add(FOLDING, follows=f"call@{TUE}"))
+    after(app, f"chess@{TUE}")
+    app.add(NEAR, follows=f"folding@{TUE}")
+    assert_refused(app, lambda: app.want("folding", follows=f"errand@{TUE}"))  # each after the other
+    assert_refused(app, lambda: app.want("folding", follows=f"folding@{TUE}"))
 
 
 # ---- Added events further ahead than the plan reaches can be changed too

@@ -153,7 +153,30 @@ MIDNIGHT = {
     "film runs on": (OWLS, (f"{MON} 23:55", {f"film@{MON}": {"end": f"{TUE} 01:30"}})),
     "a party over midnight": (OWLS, (f"{MON} 12:00", {}, event("party", f"{TUE} 23:00", 180, before="30m", after="30m", fixed=True)), (f"{WED} 00:30", {})),
 }
-SCENARIOS = LATE | MISSES | PINS | MOVED | ONE_OFFS | CROWDED | MIDNIGHT
+LAUNDRY = event("laundry", f"{MON} 16:00", 120, slide="7d", priority=50)
+def folding(after=f"laundry@{MON}", when=f"{MON} 16:00", minutes=30, **fields):
+    return event("folding", when, minutes, **{"slide": "7d", "priority": 40, "follows": after, **fields})
+
+
+AFTER = {
+    "after an added one": (OPTION_A, (f"{MON} 16:00", {}, LAUNDRY, folding())),
+    "after one that runs late": (OPTION_A, (f"{MON} 16:00", {}, LAUNDRY, folding(priority=90)), (f"{WED} 12:00", {})),
+    "after a weekly one": (OPTION_A, (f"{MON} 08:00", {}, folding(f"call@{MON}", f"{MON} 20:00", before="10m"))),
+    "after one that never moves": (OPTION_A, (f"{MON} 08:00", {}, folding(f"chess@{TUE}", f"{TUE} 21:00", priority=100))),
+    "after the one that's on": (OPTION_A, (f"{MON} 09:00", {}, folding(f"work@{MON}", f"{MON} 16:30")), (f"{MON} 16:00", {f"work@{MON}": {"end": f"{MON} 19:00"}})),
+    "after one that's missed": (OPTION_A, (f"{MON} 08:00", {}, folding(f"judo@{MON}", f"{MON} 18:15")), (f"{MON} 18:30", {f"judo@{MON}": MISSED})),
+    "after one that's cancelled": (OPTION_A, (f"{MON} 08:00", {}, folding(f"judo@{MON}", f"{MON} 18:15")), (f"{MON} 12:00", {f"judo@{MON}": CANCELLED})),
+    "after one that's pinned elsewhere": (OPTION_A, (f"{MON} 08:00", {}, folding(f"judo@{MON}", f"{MON} 18:15")),
+                                          (f"{MON} 12:00", {f"judo@{MON}": to(THU, "16:45", "18:15", pinned=True)})),
+    "after one, itself after another": (OPTION_A, (f"{MON} 16:00", {}, event("ironing", f"{MON} 16:00", 45, slide="7d", priority=100, follows=f"folding@{MON}"),
+                                                   folding(priority=5), LAUNDRY)),
+    "after one that shrinks": (TIGHT, (f"{MON} 08:00", {}, folding(f"judo@{WED}", f"{WED} 19:30", priority=100)),
+                               (f"{WED} 16:00", {f"work@{WED}": {"end": f"{WED} 19:00"}})),
+    "after one far ahead": (OPTION_A, (START, {}, event("trip", f"{LATER} 10:00", 300, slide="2d", priority=50), folding(f"trip@{LATER}", f"{LATER} 15:00")), (f"{WED} 12:00", {})),
+    "then dragged elsewhere": (OPTION_A, (f"{MON} 16:00", {}, LAUNDRY, folding()), (f"{MON} 16:10", {f"folding@{MON}": to(MON, "19:00", "19:30")})),
+    "then done later": (OPTION_A, (f"{MON} 16:00", {}, LAUNDRY, folding()), (f"{MON} 16:10", {f"folding@{MON}": MISSED}), (f"{TUE} 12:00", {})),
+}
+SCENARIOS = LATE | MISSES | PINS | MOVED | ONE_OFFS | CROWDED | MIDNIGHT | AFTER
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -204,7 +227,8 @@ def test_a_week_of_random_edits_keeps_the_rules(desiderata, seed, tmp_path):
 WEEK = {"event": [
     event("work", "weekdays 09:00", 480, before="30m", fixed=True),
     event("judo", "daily 18:00", 90, min_minutes=60, slide="3h", before="15m", after="30m", gap="20h", priority=60),
-    event("read", "daily 20:30", 60, slide="1h", priority=20)]}
+    event("read", "daily 20:30", 60, slide="1h", priority=20),
+    event("tea", f"{WED} 21:30", 20, slide="2h", priority=10, follows=f"read@{WED}")]}
 DENTIST = event("dentist", f"{TUE} 10:00", fixed=True)
 NOW = f"{MON} 12:00"
 
@@ -247,6 +271,9 @@ def good():
     ("wish forgotten", {f"read@{WED}": to(WED, "21:00", "22:00")}, {}),
     ("unpinning forgotten", {f"work@{WED}": LOOSE}, {}),
     ("slide", {f"work@{WED}": LOOSE}, {f"work@{WED}": span(WED, "05:59", "13:59", pinned=False)}),
+    ("too early", {}, {f"tea@{WED}": span(WED, "20:30", "20:50")}),
+    ("too early", {}, {f"read@{WED}": "unplaced"}),
+    ("slide", {}, {f"tea@{WED}": span(WED, "23:31", "23:51")}),
     ("malformed", {}, {f"judo@{WED}": span(WED, "18:00", "17:00")}),
     ("malformed", {}, {f"judo@{WED}": {"start": f"{WED}T18:00"}}),
 ])
@@ -295,6 +322,10 @@ def test_the_cost_is_the_documented_one(good):
     changed = edit(out, {f"judo@{WED}": span(WED, "18:10", "19:25"), f"read@{THU}": span(THU, "20:25", "21:25")})
     changed = [{"id": e["id"], "unplaced": True} if e["id"] == f"read@{FRI}" else e for e in changed]
     assert cost(WEEK, live, NOW, changed) == 60 * (10 + 2 * 15) + 10 + 20 * 5 + 5 + 20 * 20000
+    early = edit(out, {f"read@{WED}": span(WED, "20:20", "21:20"), f"tea@{WED}": span(WED, "21:25", "21:45")})  # 5 min after it, and still not late
+    assert cost(WEEK, live, NOW, early) == 20 * 10 + 10 + 5
+    late = edit(out, {f"tea@{WED}": span(WED, "21:40", "22:00")})
+    assert cost(WEEK, live, NOW, late) == 10 * 10 + 10
 
 
 # ---- How good the plan is
@@ -363,6 +394,91 @@ def test_between_equals_the_last_plan_stands(last):
     live = edit(plan(desiderata, [], START), {f"call@{MON}": span(MON, last, f"{int(last[:2]) + 1}:00")})
     # 10:00 and 13:00 are 90 minutes away either side
     assert by_id(plan(desiderata, live, START))[f"call@{MON}"]["start"] == f"{MON} {last}"
+
+
+# ---- One that comes after another
+
+def day_of(*events, now=f"{MON} 17:00", live=()):
+    """Every evening is free from 17:00 to 22:00."""
+    desiderata = {"event": [SLEEP, event("work", "daily 08:00", 540, fixed=True), *events]}
+    out = plan(desiderata, list(live), now)
+    assert broken_rules(desiderata, list(live), now, out) == []
+    return by_id(out)
+
+
+def spans(out, *names):
+    return [(out[f"{n}@{MON}"]["start"], out[f"{n}@{MON}"]["end"]) if happened(out[f"{n}@{MON}"]) else None for n in names]
+
+
+FIRST = event("laundry", f"{MON} 17:00", 120, slide="7d", priority=50)
+THEN = event("folding", f"{MON} 17:00", 30, slide="7d", priority=40, follows=f"laundry@{MON}")
+
+
+def test_a_short_event_no_longer_cuts_in_when_it_comes_after():
+    """Waiting costs its priority for each minute, so alone, the short one goes first though it matters less."""
+    alone = {k: v for k, v in THEN.items() if k != "follows"}
+    assert spans(day_of(FIRST, alone), "folding", "laundry") == [(f"{MON} 17:00", f"{MON} 17:30"), (f"{MON} 17:30", f"{MON} 19:30")]
+    assert spans(day_of(FIRST, THEN), "laundry", "folding") == [(f"{MON} 17:00", f"{MON} 19:00"), (f"{MON} 19:00", f"{MON} 19:30")]
+
+
+@pytest.mark.parametrize("priority", [1, 40, 100])
+@pytest.mark.parametrize("flip", [False, True], ids=["", "written first"])
+def test_what_comes_after_goes_right_after_and_leaves_the_other_where_it_was(priority, flip):
+    supper = event("supper", "Mon 19:00", slide="2h", priority=30)
+    alone, two = day_of(supper), [supper, {**THEN, "priority": priority, "follows": f"supper@{MON}", "when": [f"{MON} 20:00"]}]
+    out = day_of(*(two[::-1] if flip else two))
+    assert out[f"supper@{MON}"] == alone[f"supper@{MON}"]
+    assert spans(out, "folding") == [(f"{MON} 20:00", f"{MON} 20:30")]
+
+
+def test_it_goes_right_after_one_that_had_to_go_earlier_than_usual():
+    supper, visit = event("supper", "Mon 20:00", slide="2h", priority=30), event("visit", f"{MON} 19:30", 150, fixed=True)
+    out = day_of(supper, visit, {**THEN, "follows": f"supper@{MON}", "when": [f"{MON} 21:00"]})
+    assert spans(out, "supper", "folding") == [(f"{MON} 18:00", f"{MON} 19:00"), (f"{MON} 19:00", f"{MON} 19:30")]
+
+
+def test_it_follows_when_the_other_runs_long_or_is_done_later():
+    live = list(day_of(FIRST, THEN).values())
+    long = edit(live, {f"laundry@{MON}": {"end": f"{MON} 19:45"}})
+    assert spans(day_of(FIRST, THEN, now=f"{MON} 18:00", live=long), "folding") == [(f"{MON} 19:45", f"{MON} 20:15")]
+    later = edit(live, {f"laundry@{MON}": MISSED})
+    assert spans(day_of(FIRST, THEN, now=f"{MON} 18:00", live=later), "laundry", "folding") == [
+        (f"{MON} 19:00", f"{MON} 21:00"), (f"{MON} 21:00", f"{MON} 21:30")]
+
+
+@pytest.mark.parametrize("ends, starts", [("19:00", "19:15"), ("19:30", "19:45")], ids=["on the way", "the first one runs late"])
+def test_you_only_leave_for_it_once_the_other_one_is_over(ends, starts):
+    first, then = FIRST, {**THEN, "before": "15m"}
+    live = edit(list(day_of(first, then).values()), {f"laundry@{MON}": {"end": f"{MON} {ends}"}})
+    assert day_of(first, then, now=f"{MON} 19:05", live=live)[f"folding@{MON}"]["start"] == f"{MON} {starts}"
+
+
+def test_the_travel_of_both_comes_between():
+    out = day_of({**FIRST, "after": "20m"}, {**THEN, "before": "15m"})
+    assert spans(out, "folding") == [(f"{MON} 19:35", f"{MON} 20:05")]
+
+
+def test_it_waits_at_most_as_long_as_it_can():
+    visit, first = event("visit", f"{MON} 19:00", 60, fixed=True), {**FIRST, "slide": 0}
+    assert spans(day_of(first, visit, {**THEN, "slide": "1h"}), "folding") == [(f"{MON} 20:00", f"{MON} 20:30")]
+    assert spans(day_of(first, visit, {**THEN, "slide": "59m"}), "folding") == [None]
+
+
+def test_when_the_other_one_is_off_it_goes_by_its_own_time():
+    live = edit(list(day_of(FIRST, THEN).values()), {f"laundry@{MON}": CANCELLED})
+    assert spans(day_of(FIRST, THEN, now=f"{MON} 17:30", live=live), "folding") == [(f"{MON} 17:30", f"{MON} 18:00")]
+    assert spans(day_of(THEN, now=f"{MON} 17:30", live=live), "folding") == [(f"{MON} 17:30", f"{MON} 18:00")]  # deleted
+
+
+def test_when_the_other_one_doesnt_fit_neither_does_it():
+    """However little that one matters: it isn't dropped to do this sooner."""
+    huge = {**FIRST, "minutes": 600, "priority": 1}
+    assert spans(day_of(huge, {**THEN, "priority": 100}), "laundry", "folding") == [None, None]
+
+
+def test_events_that_come_after_each_other_in_a_circle_are_refused():
+    with pytest.raises((ValueError, RuntimeError), match="comes after itself"):
+        plan({"event": [SLEEP, {**FIRST, "follows": f"folding@{MON}"}, THEN]}, [], START)
 
 
 # ---- live.toml

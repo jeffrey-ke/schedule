@@ -71,11 +71,16 @@ in the files. There are 16: with more names than that, some share. Red always me
     keeps the rest of its time (a dentist during work doesn't cancel work); it's dropped only if it's fully covered.
   - **As near as possible** to a time (**Now** means as soon as possible): the solver finds the place, weighing the priority
     you give it against everything else's, up to 7 days away unless you change that.
+  - **After…** another event on the schedule, weekly or added: as soon as possible once that one is over, counting the travel of both. Use this
+    when the order matters. Two events that are both wanted as soon as possible go in the cheapest order, so a short one can cut in before a long
+    one that matters more. It follows the other one when that runs long, moves or is done later, and that one isn't put off for it. If the solver
+    finds no room for the other one, there's none for it either. If you cancel or delete the other one, it stays near the time it had. Drag it, or
+    give it a time, and it goes by that instead.
   - From then on it's like any other event: the same box, and dragging or pinning it is written in `live.toml`. (One that didn't fit
     opens its card right away.) There's only one of it, so its card shows the time you dragged it to. Changing its time, or whether
     it's exactly then, on the card plans it afresh, so pin it again if it was pinned.
   - It's an `[[event]]` in `desiderata.toml` whose `when` is a date (`["2026-12-15 14:00"]`): the time you first asked for, or last set
-    on its card. Once it's over its name can be used again.
+    on its card. `follows = "judo@2026-12-14"` beside it is what it comes after. Once it's over its name can be used again.
 - **Priorities** (in ⋯) shows or hides the priority line: every event at its priority, and the ones that never move beside it. Click one to go to
   its next time. Click anywhere else, or press Escape, to hide it.
 - **Undo / Redo** (⌘Z / ⇧⌘Z; Redo is in ⋯) cover all of the above and Start over. The history lasts until the server
@@ -101,7 +106,8 @@ The **Desiderata** page (in ⋯) shows your ideal week. Blue is priority (darker
 - **A red outline** marks events that want the same time, counting travel. That's allowed: the schedule moves, shortens
   or drops one of them. Hover to see what it clashes with.
 
-Each change edits only that event's lines in `desiderata.toml` (your comments stay), re-plans everything
+Each change edits only that event's lines in `desiderata.toml` (your comments stay; a new name or date is also filled in where another event
+`follows` it), re-plans everything
 that's still to come, and can be undone. If you've edited the file by hand since a change, undoing that change
 is refused so your edit isn't lost.
 
@@ -123,6 +129,10 @@ Time is integer minutes of local wall-clock time. Each flexible occurrence gets 
 its travel). Everything else is cost, minimized:
 
     priority x (minutes moved + 2 x minutes shortened + 20000 x dropped)  +  minutes moved from the last plan
+
+For an event that comes after another there's a second hard rule: it starts once that one is over, and is dropped if that one is. Its "minutes
+moved" count from when that one should have been over, and only if it's later. Instead of the minutes from the last plan, it costs the
+minutes it waits after that one. So it's never worth moving the other one just to do this sooner, unless something is in the way of both.
 
 Past facts only block time after `now`, so the log never has to be consistent with itself. Fixed
 events are droppable at a very high cost, so a clash never fails the solve. What you decided (late work, a pin, an exact

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
-from solve import begun, clock, expand, fmt, kept, normalize, solve, that_day, write
+from solve import begun, clock, expand, fmt, kept, normalize, solve, that_day, turns, write
 
 ROOT = pathlib.Path(__file__).parent
 app = FastAPI()
@@ -73,6 +73,7 @@ def read_desiderata():
         if odd := [e["name"] for e in desiderata["event"] if "@" in e["name"]]:
             raise ValueError(f"“{odd[0]}”: a name can't have an @")
         expand(desiderata, date(2000, 1, 3), date(2000, 1, 9))  # any week
+        turns(desiderata)
         return desiderata
     except KeyError as e:
         raise HTTPException(400, f"desiderata.toml can't be used: {e} is missing or isn't something it knows.")
@@ -134,7 +135,7 @@ def wants(desiderata, live=()):
     """The desiderata as the page sees them: every field filled in, durations in minutes, one-offs where they're wanted now."""
     return [{"name": e["name"], "when": e["when"], "minutes": e["dur"], "min_minutes": e["min"], "slide": e["slide"],
              "priority": None if e["fixed"] else e["prio"], "fixed": e["fixed"], "before": e["before"],
-             "after": e["after"], "gap": e["gap"], "once": e["once"]} for e in (as_moved(normalize(ev), live) for ev in desiderata["event"])]
+             "after": e["after"], "gap": e["gap"], "once": e["once"], "follows": e["follows"]} for e in (as_moved(normalize(ev), live) for ev in desiderata["event"])]
 
 
 def id_of(e):  # of a one-off (normalized)
@@ -151,7 +152,7 @@ def as_moved(e, live):
     if "wanted_start" not in entry:
         return e
     o = that_day(dict(e, fixed=False), entry)
-    return dict(e, when=[entry["wanted_start"]], dur=o["dur"], min=o["min"])
+    return dict(e, when=[entry["wanted_start"]], dur=o["dur"], min=o["min"], follows=None)
 
 
 def over(e, live, now):
@@ -237,6 +238,7 @@ class Want(BaseModel):
     before: int = Field(ge=0, le=1440)
     after: int = Field(ge=0, le=1440)
     gap: int = Field(ge=0, le=14 * 1440)
+    follows: Optional[str] = None  # the id of what it comes after, as soon as possible; `when` is then worked out from that
 
 
 class Change(BaseModel):
@@ -364,18 +366,27 @@ def to_toml(w):
         if w.min_minutes < w.minutes:
             fields["min_minutes"] = duration(w.min_minutes)
         fields.update({k: duration(getattr(w, k)) for k in ("slide", "gap") if getattr(w, k)})
+        if w.follows:
+            fields["follows"] = w.follows
     fields.update({k: duration(getattr(w, k)) for k in ("before", "after") if getattr(w, k)})
     return fields
 
 
 def check_once(w, old, live, now):
-    """A one-off is at one date and time, not yet past. As near as possible to a past time means as soon as possible."""
+    """A one-off is at one date and time, not yet past. As near as possible to a past time means as soon as possible.
+    One that comes after another is wanted when that one is over."""
     try:
         at = clock(w.when[0])
     except ValueError:
         raise HTTPException(400, "The date and time must look like “2026-12-15 14:00”.")
-    if old and (old["when"], old["fixed"]) == (w.when, w.fixed):
+    if old and (old["when"], old["fixed"], old["follows"]) == (w.when, w.fixed, w.follows):
         return
+    if w.follows:
+        first = next((e for e in view(now)["entries"] if e["id"] == w.follows and e["happened"] and "start" in e), None)
+        if first is None:
+            raise HTTPException(400, f"{w.follows.split('@')[0]} isn't on the schedule, so nothing can come after it.")
+        at = clock(first["end"]) + first["after"] + w.before
+        w.when = [fmt(at)]
     if at < now:
         if w.fixed:
             raise HTTPException(400, "That time has already passed.")
@@ -394,6 +405,8 @@ def check(w, others):
         raise HTTPException(400, "Its shortest length can't be more than its length.")
     if len(w.when) == 1 and re.fullmatch(r"\d{4}-\d\d-\d\d ([01]\d|2[0-3]):[0-5]\d", w.when[0]):
         return  # a one-off: check_once
+    if w.follows:
+        raise HTTPException(400, "Only something that happens once can come after another event.")
     if not all(re.fullmatch(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun|daily|weekdays|weekend) ([01]\d|2[0-3]):[0-5]\d", x) for x in w.when):
         raise HTTPException(400, "Each time must look like “Mon 16:45”.")
     try:
@@ -438,7 +451,7 @@ def change_desiderata(req: Change):
             if req.event.when[0][0].isdigit():
                 check_once(req.event, shown, live, now)
                 mine = entry_of(normalize(this["event"][0]), live) if this else {}
-                if shown and (shown["when"], shown["fixed"]) != (req.event.when, req.event.fixed):
+                if shown and (shown["when"], shown["fixed"], shown["follows"]) != (req.event.when, req.event.fixed, req.event.follows):
                     # wanted at another time: forget where it was planned or moved to, and write down all the card says
                     live = [e for e in live if e["id"].split("@")[0] != req.name or ("start" in e and clock(e["start"]) <= now)]
                     old = wants(this)[0]
@@ -468,6 +481,12 @@ def change_desiderata(req: Change):
                 for k in changed:
                     if k not in fields and k in table:
                         del table[k]
+                for e in events:  # what comes after it knows it by its id, so by its name and, if it's a one-off, its date
+                    first, _, day = e.get("follows", "").rpartition("@")
+                    if first == old["name"] and (not old["once"] or day == old["when"][0][:10]):
+                        id = f"{new['name']}@{new['when'][0][:10] if new['once'] else day}"
+                        if id != e["follows"]:
+                            e["follows"] = id
                 text = tomlkit.dumps(doc)
                 if new["name"] != old["name"]:  # same event, new name: its log and pins go with it
                     taken = {e["id"] for e in live}
@@ -480,7 +499,12 @@ def change_desiderata(req: Change):
                 label = f"{new['name']}: " + describe(shown, new)
         if text == old_text and live == read_live():
             return view(now)
-        resolve(live, now, tomllib.loads(text))
+        desiderata = tomllib.loads(text)
+        try:
+            turns(desiderata)
+        except ValueError:
+            raise HTTPException(400, f"{req.event.follows.split('@')[0]} already comes after {req.event.name}.")
+        resolve(live, now, desiderata)
         S["desiderata"].write_text(text)
         return done(label, before, (text, old_text))
 
@@ -517,7 +541,9 @@ def describe(old, new):  # "priority 60 → 80, length 1h → 1h30m"
     said = []
     if new["name"] != old["name"]:
         said.append(f"renamed from {old['name']}")
-    if new["when"] != old["when"]:
+    if new["follows"] and new["follows"] != old["follows"]:
+        said.append(f"after {new['follows'].split('@')[0]}")
+    elif new["when"] != old["when"]:
         said.append("new time")
     if new["fixed"] != old["fixed"]:
         said.append("never moves" if new["fixed"] else "can move now")

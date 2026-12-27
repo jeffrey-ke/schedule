@@ -18,6 +18,7 @@ import pytest
 from playwright import sync_api
 
 import conftest
+from solve import clock as minutes_at
 
 expect = sync_api.expect
 
@@ -605,6 +606,80 @@ def test_an_event_added_for_now_can_start_this_minute(app):
     assert page.inner_text("#ops").startswith("errand") and app.bar().startswith("errand")
 
 
+def test_an_event_can_come_right_after_another_one(app):
+    page = app.open()
+    page.get_by_role("button", name="Add event", exact=True).click()
+    app.type("Name", "folding")
+    kinds = page.get_by_label("After", exact=True)
+    assert kinds.input_value() == ""
+    choices = [t.split(",")[0] for t in kinds.locator("option:not([value=''])").all_inner_texts()]
+    assert choices[:3] == ["work", "judo", "call"]  # what's on, then what's coming, in order
+    kinds.select_option(f"judo@{MON}")
+    expect(page.locator("#sentence")).to_contain_text("as soon as possible after judo on Monday, Dec 14")
+    end = app.span("judo", MON)[1]
+    home = app.entry("judo", MON)["after"]
+    says = app.landing()
+    app.click("Add")
+    folding = app.entry("folding", MON)
+    assert minutes_at(folding["start"]) - minutes_at(end) == home
+    assert says.split(". ")[0] in app.said()
+
+    # work runs late: both go later, in the same order. The call is more important, so that goes in between
+    app.drag_edge("bottom", "Mon", "16:30", "17:30")
+    app.choose("Lengthen")
+    judo, call, later = app.span("judo", MON), app.span("call", MON), app.span("folding", MON)
+    assert judo[1] < call[0] and call[1] == later[0] > folding["start"]
+
+
+def test_what_an_event_comes_after_can_be_changed_and_taken_off(app):
+    page = app.open()
+    page.get_by_role("button", name="Add event", exact=True).click()
+    app.type("Name", "folding")
+    page.get_by_label("After", exact=True).select_option(f"judo@{MON}")
+    app.click("Add")
+    planned = app.span("folding", MON)
+
+    page.locator("#ops").get_by_role("button", name="Edit").click()
+    app.value("judo on Monday, Dec 14")
+    after = page.get_by_label("After", exact=True)
+    assert after.input_value() == f"judo@{MON}" and "folding" not in " ".join(after.locator("option").all_inner_texts())
+    app.saves(lambda: after.select_option(f"call@{WED}"))
+    assert app.want("folding")["follows"] == f"call@{WED}" and "after call on Wednesday, Dec 16" in app.sentence()
+    app.undo()
+    assert app.span("folding", MON) == planned
+
+    app.event("folding", "Mon").click()
+    page.locator("#ops").get_by_role("button", name="Edit").click()
+    app.value("judo on Monday, Dec 14")
+    app.saves(page.get_by_role("button", name="As near as possible", exact=True).click)
+    assert app.want("folding")["follows"] is None and app.span("folding", MON) == planned
+    assert "as near as possible to Monday, Dec 14" in app.sentence()
+
+
+def test_the_card_says_why_it_has_to_wait_after_the_other_one(app):
+    page = app.open(toml=FULL_EVENING, now=f"{MON} 20:00")
+    page.get_by_role("button", name="Add event", exact=True).click()
+    page.get_by_label("After", exact=True).select_option(f"supper@{MON}")
+    assert app.landing() == "It's Monday, Dec 14 at 10pm."
+    app.value("1 hour")
+    page.locator("#choices").get_by_role("button", name="2 hours", exact=True).click()
+    expect(page.locator("#landing")).to_have_text(re.compile("^It's Tuesday, Dec 15 at 7am. The longest free stretch until then is 1 hour."))
+
+
+def test_a_new_event_given_a_time_no_longer_comes_after(app):
+    page = app.open()
+    page.get_by_role("button", name="Add event", exact=True).click()
+    app.type("Name", "folding")
+    page.get_by_label("After", exact=True).select_option(f"call@{WED}")
+    app.landing()
+    page.get_by_label("Day").fill("2026-12-19")
+    page.get_by_label("Time", exact=True).fill("14:00")
+    page.get_by_role("button", name="As near as possible", exact=True).click()
+    expect(page.locator("#sentence")).to_contain_text("as near as possible to Saturday, Dec 19 at 2pm")
+    app.click("Add")
+    assert app.want("folding")["follows"] is None
+
+
 FULL_EVENING = """
 [[event]]
 name = "sleep"
@@ -950,6 +1025,13 @@ when = ["2026-12-14 16:00"]
 minutes = "1h"
 slide = "7d"
 priority = 40
+[[event]]
+name = "ironing"
+when = ["2026-12-16 19:00"]
+minutes = "20m"
+slide = "7d"
+priority = 30
+follows = "call@2026-12-16"
 """
     page, said = app.open("/desiderata", toml), []
 
@@ -963,7 +1045,7 @@ priority = 40
     for name, day in [("sleep", "Mon"), ("work", "Mon"), ("judo", "Mon"), ("call", "Wed"), ("brunch", "Sat"), ("walk", "Thu"), ("stretch", "Mon")]:
         read(name, day)
     app.goto("/")
-    for name in ["dentist", "errand", "laundry"]:
+    for name in ["dentist", "errand", "laundry", "ironing"]:
         read(name, app.drawn(name)[0])
     check_golden("sentences.txt", "\n".join(said))
 

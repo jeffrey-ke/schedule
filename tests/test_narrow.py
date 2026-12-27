@@ -178,11 +178,24 @@ def test_an_event_can_be_added_from_the_card(app):  # noqa: F811
     assert app.want("errand")
 
 
+def test_an_event_can_come_after_another_from_the_card(app):  # noqa: F811
+    app.open()
+    app.page.get_by_role("button", name="Add event").tap()
+    app.page.fill("#name", "folding")
+    app.page.locator("#picker").evaluate("e => e.scrollIntoView({ block: 'nearest' })")  # the smallest iPhones have no room for it at first
+    assert_easy_to_tap(app, "#onceAfter, #oncePicker button")
+    app.page.get_by_label("After", exact=True).select_option(f"judo@{MON}")
+    app.landing()
+    assert_easy_to_tap(app, "#addIt")
+    app.saves(app.page.get_by_role("button", name="Add", exact=True).tap)
+    assert app.want("folding")["follows"] == f"judo@{MON}"
+
+
 def test_the_keyboard_waits_until_you_tap_a_box(app):  # noqa: F811
     """It opens whenever a box has the focus."""
     app.open()
     app.page.get_by_role("button", name="Add event").tap()
-    for value, boxes in {"1 hour": "#typed", "as soon as possible": "#onceDay, #onceTime", "can't shrink": "#typed"}.items():
+    for value, boxes in {"1 hour": "#typed", "as soon as possible": "#onceDay, #onceTime, #onceAfter", "can't shrink": "#typed"}.items():
         app.page.locator("#sentence").get_by_role("button", name=value, exact=True).tap()
         assert app.page.evaluate("!document.activeElement.matches('input')")
         assert all(b["reachable"] for b in seen(app, boxes)), value  # in sight, without scrolling to them
@@ -197,7 +210,7 @@ def test_the_keyboard_waits_until_you_tap_a_box(app):  # noqa: F811
 def test_typing_doesnt_make_the_iphone_zoom_in(app, path):  # noqa: F811
     """It does for text smaller than 16."""
     app.open(path)
-    small = app.page.evaluate("""() => [...document.querySelectorAll("input:not([type=range])")].filter(e => parseFloat(getComputedStyle(e).fontSize) < 16)
+    small = app.page.evaluate("""() => [...document.querySelectorAll("input:not([type=range]), select")].filter(e => parseFloat(getComputedStyle(e).fontSize) < 16)
         .map(e => e.id || e.type)""")
     assert small == []
 
