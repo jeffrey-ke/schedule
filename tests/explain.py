@@ -29,14 +29,12 @@ def explain(report):
 
 
 def walked(report):
-    """Each step with everything as it was before it and after it: { desiderata, simulated, entries }."""
-    here = {"desiderata": report.get("desiderata") or "", "simulated": report.get("simulated"),
+    """Each step with everything as it was before it and after it: { desiderata, entries }."""
+    here = {"desiderata": report.get("desiderata") or "",
             "entries": {e["id"]: e for e in tomllib.loads(report.get("live") or "").get("entry", [])}}
     found = []
     for step in reversed(report["steps"]):
         changed, before = step.get("changed") or {}, dict(here)
-        if "simulated" in changed:
-            before["simulated"] = changed["simulated"][0]
         if "desiderata" in changed:
             at, was, now = changed["desiderata"]
             before["desiderata"] = here["desiderata"][:at] + was + here["desiderata"][at + len(now):]
@@ -83,7 +81,7 @@ def told(step, before, after):
 def reasons(step, before, after):
     """{id: why it isn't where it was} for what the planner moved, or None if it now plans this change differently."""
     desiderata, mine = tomllib.loads(after["desiderata"]), (step.get("body") or {}).get("id")
-    now = before["simulated"] if before["simulated"] is not None else clock(step["at"])
+    now = clock(step["at"])
     # what the planner was given: everything as it was, except for the entry the change was about
     live = [after["entries"][id] if id == mine else e for id, e in before["entries"].items() if id in after["entries"]]
 

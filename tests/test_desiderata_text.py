@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
-from solve import clock
+from conftest import set_clock
 
 GOLDEN = pathlib.Path(__file__).parent / "golden" / "desiderata"
 WEEK = (GOLDEN / "week.toml").read_text()
@@ -26,8 +26,9 @@ def edit(monkeypatch, tmp_path):
     """edit(text, name, change) makes one edit to a file with this text, and returns the new text
     and how the page describes each event before and after. change: the fields that change, or None to delete. name None: add."""
     path = tmp_path / "desiderata.toml"
-    for key, value in {"desiderata": path, "live": tmp_path / "live.toml", "simulated": clock("2026-12-14 00:00"), "report": []}.items():
+    for key, value in {"desiderata": path, "live": tmp_path / "live.toml", "report": []}.items():
         monkeypatch.setitem(server.S, key, value)
+    set_clock("2026-12-14 00:00")
     http = TestClient(server.app)
 
     def edit(text, name, change):

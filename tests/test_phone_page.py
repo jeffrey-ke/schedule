@@ -92,8 +92,8 @@ def app(server, context):
 def planned(toml):
     """The plan from Monday morning, as the server's tests start with."""
     if toml not in PLANS:
-        state = {"desiderata": toml, "live": None, "backup": None, "simulated": clock(f"{MON} 00:00"), "report": [], "undo": [], "redo": []}
-        PLANS[toml] = conftest.phone("operate", state=state, path="/api/reset", body={}, now=0)["state"]["live"]
+        state = {"desiderata": toml, "live": None, "backup": None, "report": [], "undo": [], "redo": []}
+        PLANS[toml] = conftest.phone("operate", state=state, path="/api/reset", body={}, now=clock(f"{MON} 00:00"))["state"]["live"]
     return PLANS[toml]
 
 
@@ -106,16 +106,19 @@ class PhoneApp(App):
     def state(self):
         return self.ask("/api/state")
 
-    def open(self, path="/", toml=WEEK, now=f"{MON} 16:00", clock=f"{MON} 08:00"):
-        self.first(clock)
+    def open(self, path="/", toml=WEEK, now=f"{MON} 16:00"):
+        self.first(now)
         self.ask("/api/open", {"files": [toml, planned(toml)]})
-        self.ask("/api/now", {"now": now})
         self.goto(path)
         return self.page
 
-    def first(self, clock=f"{MON} 08:00"):
+    def wait_until(self, now):
+        self.page.clock.set_fixed_time(now.replace(" ", "T") + ":00-05:00")
+        self.come_back()
+
+    def first(self, now=f"{MON} 08:00"):
         """The first time the phone opens it: there's nothing yet."""
-        self.page.clock.set_fixed_time(clock.replace(" ", "T") + ":00-05:00")
+        self.page.clock.set_fixed_time(now.replace(" ", "T") + ":00-05:00")
         self.page.goto(self.server.url + "/index.html")
         expect(self.page.get_by_role("dialog")).to_be_visible()
 
@@ -130,20 +133,24 @@ class PhoneApp(App):
 
 def test_the_page_stays_quiet_until_you_ask(app):
     page = app.open()
-    assert app.buttons("#bar") == ["Next →", "Undo", "+", "⋯"]
+    assert app.buttons("#bar") == ["Undo", "+", "⋯"]
     page.get_by_role("button", name="More", exact=True).click()
-    assert app.buttons("#menu") == ["Redo", "Priorities", "Follow the clock", "Start over", "Save a copy", "Open a copy", "Report a problem"]
+    assert app.buttons("#menu") == ["Redo", "Priorities", "Start over", "Save a copy", "Open a copy", "Report a problem"]
+
+
+def pin(app):
+    """The quickest change there is."""
+    app.event("judo", "Mon").click()
+    app.click("Pin")
 
 
 def test_what_moved_into_the_menu_still_works(app):
     app.open()
-    app.click("Next →")
+    pin(app)
     app.undo()
     app.saves(lambda: app.pick("Redo"))
-    assert app.bar().startswith("judo")
+    assert app.entry("judo", MON)["pinned"]
     app.saves(lambda: app.pick("Start over"))
-    app.saves(lambda: app.pick("Follow the clock"))
-    assert not app.state()["simulated"]
     app.pick("Desiderata")
     app.page.wait_for_selector(".fc-event")
     app.page.get_by_role("link", name="Schedule").click()
@@ -156,16 +163,34 @@ def test_everything_is_still_there_after_closing_it(app, context):
     app.open()
     app.drag_edge("bottom", "Mon", "16:30", "16:45")
     app.choose("Lengthen")
-    app.click("Next →")
+    pin(app)
     before = app.state()
     app.page.close()
     app.page = context.new_page()
-    app.page.clock.set_fixed_time(f"{MON}T09:00:00-05:00")
+    app.page.clock.set_fixed_time(f"{MON}T16:00:00-05:00")
     app.goto("/")
     assert app.state() == before
     app.undo()
     app.undo()  # the history too
     assert app.span("work", MON) == (f"{MON} 08:00", f"{MON} 16:30")
+
+
+OLD = """({ simulated }) => new Promise((done, failed) => {  // idb-keyval's own database
+    const open = indexedDB.open('keyval-store');
+    open.onerror = failed;
+    open.onsuccess = () => { const kept = open.result.transaction('keyval', 'readwrite').objectStore('keyval'), got = kept.get('state');
+        got.onsuccess = () => { kept.put({ ...got.result, simulated }, 'state').onsuccess = () => { open.result.close(); done(); }; }; }; })"""
+
+
+def test_a_schedule_saved_while_it_didnt_follow_the_clock_does_now(app):
+    """Until December 2026 you could stop the clock at an event, and that was saved too."""
+    app.open()
+    app.page.evaluate(OLD, {"simulated": clock(f"{MON} 12:00")})
+    app.goto("/")
+    assert app.state()["now"] == f"{MON} 16:00"
+    pin(app)
+    app.undo()
+    assert app.state()["now"] == f"{MON} 16:00"
 
 
 def test_two_tabs_take_turns(app, context):
@@ -186,7 +211,8 @@ def test_a_change_that_cant_be_saved_isnt_made_and_says_so(app):
     full = "IDBObjectStore.prototype.put = () => { throw new DOMException('no room', 'QuotaExceededError'); };\n"
     app.page.route("**/worker.js", lambda route: route.fulfill(body=full + (app.server.folder / "worker.js").read_text(), content_type="text/javascript"))
     app.goto("/")
-    app.page.get_by_role("button", name="Next →", exact=True).click()
+    app.event("judo", "Mon").click()
+    app.page.get_by_role("button", name="Pin", exact=True).click()
     expect(app.page.locator("#message")).to_contain_text("couldn't be saved")
     assert app.state() == before
 
@@ -195,7 +221,7 @@ def test_only_the_last_hundred_steps_can_be_undone(app):
     """The history is saved with every change, so it can't grow forever."""
     app.open()
     app.page.evaluate("""async () => { for (let i = 0; i < 105; i++)
-        await phone.ask('/api/now', { now: `2026-12-14 16:${String(i % 60).padStart(2, '0')}` }); }""")
+        await phone.ask('/api/edit', { id: 'judo@2026-12-14', pinned: i % 2 === 0 }); }""")
     undone = app.page.evaluate("async () => { let n = 0; while ((await phone.ask('/api/undo', {})).status === 200) n++; return n; }")
     assert undone == 100
 
@@ -208,7 +234,7 @@ def test_the_first_time_it_offers_an_example(app):
     app.page.wait_for_selector(".fc-event.current")
     assert app.page.get_by_role("dialog").count() == 0
     s = app.state()
-    assert s["undo"] is None and not s["simulated"] and s["now"] == f"{MON} 08:00"
+    assert s["undo"] is None and s["now"] == f"{MON} 08:00"
     assert all("start" in e for e in s["entries"])  # it all fits
 
 
@@ -284,10 +310,9 @@ def test_a_copy_opened_on_another_phone_is_the_same_schedule(app, server, chrome
     other = chrome.new_context(timezone_id="America/New_York", locale="en-US", service_workers="block")
     try:
         phone = PhoneApp(server, other.new_page())
-        phone.first()
+        phone.first(f"{MON} 16:00")
         choose_files(phone, phone.page.get_by_role("button", name="Open my files").click, *files)
         phone.page.wait_for_selector(".fc-event.current")
-        phone.ask("/api/now", {"now": f"{MON} 16:00"})
         assert phone.state()["entries"] == app.state()["entries"]
     finally:
         other.close()
@@ -364,7 +389,7 @@ def test_a_report_says_what_was_done_and_what_it_changed(app):
     refused = app.page.evaluate("id => phone.ask('/api/edit', { id, start: '2026-12-13 09:00' })", f"call@{WED}")
     app.state()  # looking changes nothing
     r = report(app, "judo moved")
-    assert r["wrong"] == "judo moved" and r["at"] == f"{MON} 08:00"
+    assert r["wrong"] == "judo moved" and r["at"] == f"{MON} 16:00"
     assert r["desiderata"] == WEEK and tomllib.loads(r["live"])["entry"]
     assert "judo" in r["screen"]["text"]
     longer, last = r["steps"][-2:]
@@ -380,14 +405,14 @@ def test_a_report_leads_back_from_the_schedule_as_it_is_now(app):
     """So whoever reads it can work out how everything was before each change."""
     app.open()
     before = app.ask("/api/files")
-    app.click("Next →")
+    pin(app)
     judo = next(e for e in app.state()["desiderata"] if e["name"] == "judo")
     event = {k: v for k, v in judo.items() if k != "once"}
     app.ask("/api/desiderata", {"name": "judo", "event": {**event, "priority": 12}})
     app.undo()
     app.saves(lambda: app.pick("Redo"))
     r = report(app)
-    assert [s["path"] for s in r["steps"][-4:]] == ["/api/now", "/api/desiderata", "/api/undo", "/api/redo"]
+    assert [s["path"] for s in r["steps"][-4:]] == ["/api/edit", "/api/desiderata", "/api/undo", "/api/redo"]
     entries, text = {e["id"]: e for e in tomllib.loads(r["live"])["entry"]}, r["desiderata"]
     for step in reversed(r["steps"][-4:]):
         for id, (was, now) in step["changed"].get("entries", {}).items():
@@ -411,29 +436,30 @@ def test_what_never_finished_is_in_the_report(app):
 
 def test_errors_in_the_page_are_in_the_report_even_after_closing_it(app):
     app.open()
+    pin(app)
     app.page.evaluate("() => { Promise.reject(new Error('a stray one')); }")
     app.page.evaluate("() => { render = () => { throw new Error('cannot draw it'); }; }")
-    app.page.get_by_role("button", name="Next →", exact=True).click()
+    app.page.get_by_role("button", name="Undo", exact=True).click()
     expect(app.page.locator("#message")).to_have_text("cannot draw it")
     app.page.wait_for_function("localStorage.problems.includes('cannot draw it')")
     assert len(app.errors) == 2
     app.errors.clear()
     app.goto("/")
     errors = report(app)["errors"]
-    assert ["a stray one" in errors[0]["error"], "cannot draw it" in errors[1]["error"]] == [True, True] and errors[0]["at"] == f"{MON} 08:00"
+    assert ["a stray one" in errors[0]["error"], "cannot draw it" in errors[1]["error"]] == [True, True] and errors[0]["at"] == f"{MON} 16:00"
 
 
 def test_it_remembers_a_hundred_changes_and_those_from_before_it_did(app):
     app.open()
-    app.click("Next →")
+    pin(app)
     app.page.evaluate("""() => new Promise(done => { const open = indexedDB.open("keyval-store"); open.onsuccess = () => {
         const change = open.result.transaction("keyval", "readwrite"); change.objectStore("keyval").delete("log"); change.oncomplete = done; }; })""")
-    app.page.evaluate("phone.ask('/api/now', { now: '2026-12-14 20:00' })")
+    app.page.evaluate("phone.ask('/api/edit', { id: 'judo@2026-12-14', cancelled: true })")
     steps = report(app)["steps"]
-    assert steps[-2]["did"] == "change current event" and steps[-2]["changed"]["simulated"]
-    assert steps[-1]["path"] == "/api/now"
+    assert steps[-2]["did"] == "pin judo" and steps[-2]["changed"]["entries"]
+    assert steps[-1]["path"] == "/api/edit"
     app.page.evaluate("""async () => { for (let i = 0; i < 105; i++)
-        await phone.ask('/api/now', { now: `2026-12-14 16:${String(i % 60).padStart(2, '0')}` }); }""")
+        await phone.ask('/api/edit', { id: 'judo@2026-12-14', pinned: i % 2 === 0 }); }""")
     app.page.evaluate("window.shared = null")
     assert len(report(app)["steps"]) == 100
 
@@ -520,8 +546,6 @@ def test_it_opens_and_plans_without_a_signal(site):
     site.gone()
     page = site.open()
     page.wait_for_selector(".fc-event.current")
-    page.get_by_role("button", name="Next →", exact=True).click()
-    page.wait_for_function("!document.getElementById('undo').disabled")
     asked = page.evaluate("""async () => { const next = state.entries.find(e => e.start > state.now && !e.fixed);
         return (await phone.ask('/api/edit', { id: next.id, happened: false })).status; }""")
     assert asked == 200  # which takes the planner

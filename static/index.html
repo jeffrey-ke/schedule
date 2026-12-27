@@ -59,7 +59,6 @@
 <body>
 <div id="bar">
   <div id="target"></div>
-  <button id="next" onclick="nextEvent()">Next →</button>
   <div id="status"><span id="message"></span><span id="dropped"></span></div>
   <button id="undo" onclick="history_('undo')">Undo</button>
   <button id="add" aria-label="Add event" title="Add something that happens once" onclick="addSoon()">+</button>
@@ -68,7 +67,6 @@
     <a href="/desiderata">Desiderata</a>
     <button id="redo" onclick="history_('redo')">Redo</button>
     <button title="Show or hide every event on a line by priority" onclick="toggleLine()">Priorities</button>
-    <button id="follow" title="Let your computer's clock decide the current event" onclick="setNow(null)">Follow the clock</button>
     <button title="Re-plan from desiderata.toml alone (you can undo this)" onclick="startOver()">Start over</button>
   </div>
 </div>
@@ -85,8 +83,6 @@ const clicked = () => state.entries.find(e => e.id === selected && e.start);
 
 const edit = (id, change, revert) =>
   run("/api/edit", { id, ...change }, { select: null, say: before => `${state.undo}. ${changes(before)}`, revert });
-const setNow = now => run("/api/now", { now }, { select: null, say: () => "" });
-const nextEvent = () => setNow(upNext().start);
 const startOver = () => run("/api/reset", {}, { select: null, say: () => "Started over from desiderata.toml." });
 
 function select(id) {
@@ -362,7 +358,7 @@ function build() {
     customButtons: { now: { text: "Now", hint: "Go to the current event", click: goNow } },
     headerToolbar: { left: "title", center: "", right: "prev,now,next" },
     datesSet: () => { drawDays(goNow); requestAnimationFrame(placeOps); },
-    editable: true, eventResizableFromStart: true, longPressDelay: HOLD,
+    nowIndicator: true, editable: true, eventResizableFromStart: true, longPressDelay: HOLD,
     eventDidMount: info => { if (info.event.id) info.el.dataset.id = info.event.id; },
     eventResize: resized,
     selectable: true, selectMinDistance: 5, select: addAt,
@@ -398,8 +394,6 @@ let shown = "";  // which dates were on screen at the last render
 function render(prior) {
   if (!calendar) build();
   giveColors();
-  if (prior && (state.simulated ? prior.now !== state.now : prior.simulated)) showCurrent();
-  calendar.setOption("nowIndicator", !state.simulated);  // a moving line only makes sense with a moving clock
   askPreview();
   const shifted = showLine();
   const cur = currentEvent(), before = positions();
@@ -455,11 +449,6 @@ function render(prior) {
 }
 
 function renderBar(cur) {
-  $("follow").hidden = !state.simulated;
-  const next = upNext();
-  $("next").disabled = !next;
-  $("next").title = next ? `Make ${next.name} the current event` : "";
-
   $("target").innerHTML = cur ? `${about(cur)}<span class="pill">Current</span>` : "";
   renderOps(cur);
 }
@@ -483,15 +472,15 @@ function renderOps(cur) {
     op("Never mind", "", () => { moving = null; renderOps(cur); });
   } else if (!e.happened) op(e.started ? "It happened after all" : "Put it back", "", () => edit(e.id, { happened: true }));
   else {
-    if (e.started) op("Didn't happen", e.fixed ? "off" : "later", () => edit(e.id, { happened: false }), e.fixed ? "It never moves, so it isn't made up" : again);
+    const here = e.start <= state.now;  // else it may have begun all the same: you're on your way
+    if (here) op("Didn't happen", e.fixed ? "off" : "later", () => edit(e.id, { happened: false }), e.fixed ? "It never moves, so it isn't made up" : again);
     else if (!e.fixed) op("Do it later", "later", () => edit(e.id, { happened: false }), again);
-    if (!e.started || !e.fixed) op("Cancel", "off", () => edit(e.id, { cancelled: true }), off);
+    if (!here || !e.fixed) op("Cancel", "off", () => edit(e.id, { cancelled: true }), off);
     if (narrow.matches && !e.started) op("Move to…", "", () => { moving = e.id; renderOps(cur); }, "Another day, at the same time");
     if (!e.started) {
       const pinned = e.pinned || e.fixed;
       op(pinned ? "Unpin" : "Pin", "", () => edit(e.id, { pinned: !pinned }), pinned ? "Let it move this once, if something needs the time" : "Keep it exactly here this once");
     }
-    if (e !== cur) op("Make current", "", () => setNow(e.start), "I'm at this one now");
     if (!e.started) op("Edit", "", openCard, "Its name, time, length, priority and travel");
   }
   placeOps();
@@ -513,7 +502,7 @@ document.addEventListener("scroll", placeOps, true);
 addEventListener("resize", placeOps);
 
 run("/api/state");
-setInterval(() => { if (state && !state.simulated && !document.querySelector("dialog[open]")) run("/api/state"); }, 60000);  // keep up with the clock
+setInterval(() => { if (state && !document.querySelector("dialog[open]")) run("/api/state"); }, 60000);  // keep up with the clock
 </script>
 </body>
 </html>

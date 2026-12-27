@@ -2,7 +2,7 @@
 //
 //   step: { at, path, body, version, ms, status,       without a status, it never finished
 //           did: what Undo calls it, said: why it was refused or went wrong,
-//           changed: { entries: { id: [before, after] }, desiderata: [where, before, after], simulated: [before, after] } }
+//           changed: { entries: { id: [before, after] }, desiderata: [where, before, after] } }
 //
 // Before or after is null if there was none. So the steps lead back, one by one, from the files as they are now.
 import { parse } from "./text.js";
@@ -14,7 +14,6 @@ function changes(before, after) {
   const ids = [...new Set([...a.keys(), ...b.keys()])].filter(id => JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)));
   if (ids.length) changed.entries = Object.fromEntries(ids.map(id => [id, [a.get(id) ?? null, b.get(id) ?? null]]));
   if (before.desiderata !== after.desiderata) changed.desiderata = replaced(before.desiderata, after.desiderata);
-  if (before.simulated !== after.simulated) changed.simulated = [before.simulated, after.simulated];
   return changed;
 }
 

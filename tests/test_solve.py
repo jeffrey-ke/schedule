@@ -154,6 +154,30 @@ def test_reporting_late_work_after_judo_was_due(des, fresh):
     assert_no_overlaps(plan.values())
 
 
+# ---- On the way: judo is at 16:45 with 15 minutes of travel, so you leave at 16:30, when work ends
+
+@pytest.mark.parametrize("hm, start", [("16:20", "16:45"), ("16:30", "16:45"), ("16:40", "16:45"), ("16:45", "16:45")])
+def test_a_change_while_youre_on_the_way_leaves_that_event_where_it_is(des, fresh, hm, start):
+    live = edit(fresh, f"yoga@{SUN}", pinned=True)  # nothing to do with judo
+    assert by_id(solve(des, live, at(MON, hm)))[f"judo@{MON}"]["start"] == f"{MON} {start}"
+
+
+def test_something_important_added_on_the_way_comes_after_it(des, fresh):
+    des["event"].append({"name": "errand", "when": [f"{MON} 16:35"], "minutes": 30, "slide": "1d", "priority": 100})
+    plan = by_id(solve(des, fresh, at(MON, "16:35")))
+    assert plan[f"judo@{MON}"]["start"] == f"{MON} 16:45" and plan[f"errand@{MON}"]["start"] >= f"{MON} 18:45"
+
+
+def test_youre_not_on_the_way_if_what_came_before_ran_late(des, fresh):
+    plan = by_id(solve(des, edit(fresh, f"work@{MON}", end=f"{MON} 18:00"), at(MON, "16:35")))
+    assert plan[f"judo@{MON}"]["start"] == f"{MON} 18:15"
+
+
+def test_an_event_skipped_on_the_way_is_made_up_later(des, fresh):
+    plan = by_id(solve(des, edit(fresh, f"judo@{MON}", happened=False), at(MON, "16:35")))
+    assert plan[f"judo@{MON}"]["start"] >= f"{MON} 18:15"
+
+
 def test_a_skipped_event_never_returns_to_its_slot(des, fresh):
     plan = by_id(solve(des, edit(fresh, f"judo@{MON}", happened=False), at(MON, "12:00")))  # skipped ahead of time
     judo = plan[f"judo@{MON}"]
