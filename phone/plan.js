@@ -58,7 +58,18 @@ export function normalize(ev) {
     prio: ev.priority ?? (ev.fixed ? 1000 : 0), fixed: ev.fixed ?? false,
     before: length("before"), after: length("after"), gap: length("gap"),
     once: /^\d/.test(ev.when[0]),  // a one-off: `when` is a date, ["2026-12-15 14:00"], not a day of the week
+    follows: /^\d/.test(ev.when[0]) && !ev.fixed ? ev.follows ?? null : null,  // the entry it comes after
   };
+}
+
+// The id of each event that comes after another -> how many it comes after, one after the other.
+export function turns(desiderata) {
+  const after = new Map(desiderata.event.map(normalize).filter(e => e.follows).map(e => [`${e.name}@${e.when[0].slice(0, 10)}`, e.follows]));
+  const count = (id, seen = []) => {
+    if (seen.includes(id)) throw new Mistake(`“${nameOf(id)}” comes after itself`);
+    return after.has(id) ? 1 + count(after.get(id), [...seen, id]) : 0;
+  };
+  return new Map([...after.keys()].map(id => [id, count(id)]));
 }
 
 // One occurrence per (event, date) for the days first..last.
@@ -92,7 +103,7 @@ export function thatDay(o, e = {}) {
   if (o.fixed && e.pinned === false) o = { ...o, fixed: false, slide: LOOSE, min: o.dur };
   if (!o.fixed && "wanted_start" in e) {
     const ideal = clock(e.wanted_start), dur = clock(e.wanted_end) - ideal;
-    o = { ...o, ideal, dur, min: o.min < o.dur ? Math.min(o.min, dur) : dur };
+    o = { ...o, ideal, dur, min: o.min < o.dur ? Math.min(o.min, dur) : dur, follows: null };
   }
   return o;
 }
@@ -128,8 +139,11 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
   const stillToCome = t => t !== undefined && clock(t) > now;
   const postponed = live.filter(e => !kept(e, now) && (stillToCome(e.start) || stillToCome(e.wanted_start))).map(e => dayNumber(dateOf(e.id)));
   const ahead = live.filter(e => !kept(e, now)).flatMap(e => [dateOf(e.id), e.wanted_start?.slice(0, 10)]).filter(Boolean);
+  const turn = turns(desiderata), followed = new Set([...events.values()].map(e => e.follows).filter(Boolean));
+  ahead.push(...[...turn.keys(), ...followed].map(dateOf));
   const last = Math.max(today + horizonDays, ...ahead.map(dayNumber)) + pad;
-  const occs = expand(desiderata, Math.min(...postponed, today - pad), last).map(o => thatDay(o, prev.get(o.id)));
+  const occs = expand(desiderata, Math.min(...postponed, today - pad), last).map(o => thatDay(o, prev.get(o.id)))
+    .sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0));  // what comes after another one, after it
 
   // What started, what's pinned, and one-offs at a set time stay where they are. An event that never moves gives up only the
   // time they take; it's dropped if one covers it all.
@@ -138,6 +152,9 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
     return [clock(e.start) - o.before, clock(e.end) + o.after];
   };
   const cuts = live.filter(e => kept(e, now)).map(travel);
+  // What others can come after: when it's over, travel included (as wanted, as planned, the latest), and whether it's on.
+  const ends = new Map(), isOver = (id, t, on) => ends.set(id, { wanted: t, over: t, latest: t, on });
+  for (const e of live) if (kept(e, now)) isOver(e.id, travel(e)[1]);
   for (const o of occs) {
     const was = prev.get(o.id) ?? {};
     if (o.once && o.fixed && happened(was) && !kept(was, now)) cuts.push([o.ideal - o.before, o.ideal + o.dur + o.after]);
@@ -155,7 +172,7 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
     else blocked.push([lo, hi]);
   };
 
-  for (const o of occs) {
+  for (let o of occs) {
     const e = prev.get(o.id), missed = e !== undefined && !happened(e);
 
     if (e && kept(e, now)) {                                                    // 1. a fact or a pin: keep it
@@ -173,6 +190,7 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
       const s = o.ideal, t = o.ideal + o.dur;
       if (!e && s <= now) {  // from before you started: assume it's happening as desired
         occupy(s - o.before, t + o.after);
+        isOver(o.id, t + o.after);
         if (t > now) out.push({ id: o.id, start: fmt(s), end: fmt(t) });
         continue;
       }
@@ -182,11 +200,13 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
       }
       if (o.once || cutShort(o, s, t)) {
         occupy(s - o.before, t + o.after);
+        isOver(o.id, t + o.after);
         if (s <= horizonEnd) out.push({ id: o.id, start: fmt(s), end: fmt(t) });
         continue;
       }
       const on = m.newBoolVar("");
       occupy(s - o.before, t + o.after, on);
+      isOver(o.id, t + o.after, on);
       if (o.gap) also(gaps, o.name, optional(s, o.gap, on));
       cost.push(times(on, -DROP * o.prio).plus(DROP * o.prio));  // dropped only if a fact (say, late work) runs into it
       if (s <= horizonEnd) placed.push({ o, start: s, dur: o.dur, on });  // past the horizon it only blocks time
@@ -194,11 +214,13 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
     }
 
     const yours = ["wanted_start", "pinned", "happened", "not_before"].some(k => k in (e ?? {}));  // 3. flexible. What you decided about it
-    if ((o.ideal > horizonEnd && !yours) || (!e && o.ideal < now)) continue;  // not planned yet, or from before you started
-    let lo = Math.max(o.ideal - o.slide, now + o.before);
+    const first = ends.get(o.follows);  // what it comes after, unless that's off
+    if ((o.ideal > horizonEnd && !yours && !first && !followed.has(o.id)) || (!e && o.ideal < now)) continue;  // not planned yet, or from before you started
+    if (first) o = { ...o, ideal: first.wanted + o.before };
+    let lo = first ? now + o.before : Math.max(o.ideal - o.slide, now + o.before);
     const known = [missed ? e.end : "", e?.not_before ?? ""], notBefore = known[0] > known[1] ? known[0] : known[1];
     if (notBefore) lo = Math.max(lo, clock(notBefore) + o.before);  // never back into a slot it missed
-    const hi = o.ideal + o.slide;
+    const hi = (first ? first.latest + o.before : o.ideal) + o.slide;
     if (lo > hi) {  // no time left where it may go
       out.push(missed ? e : entry(o, e, notBefore, { unplaced: true }));
       continue;
@@ -207,11 +229,17 @@ export function solve(desiderata, live, now, solver, { horizonDays = 14, log = (
     const end = m.newIntVar(lo - o.before, hi + o.dur + o.after, "");
     footprints.push(m.newOptionalIntervalVar(start.minus(o.before), dur.plus(o.before + o.after), end, on, ""));
     if (o.gap) also(gaps, o.name, optional(start, o.gap, on));
-    const late = m.newIntVar(0, hi - lo + o.slide, "");                         // |start - ideal|, only if placed
+    ends.set(o.id, { wanted: o.ideal + o.dur + o.after, over: start.plus(dur).plus(o.after), latest: hi + o.dur + o.after, on });
+    const late = m.newIntVar(0, Math.max(hi - lo + o.slide, hi - o.ideal), "");  // |start - ideal|, only if placed
     atLeast(late.minus(start), -o.ideal, on);
-    atLeast(late.plus(start), o.ideal, on);
+    if (!first) atLeast(late.plus(start), o.ideal, on);
     cost.push(sum([late, times(dur, -2), times(on, -DROP)]).plus(2 * o.dur + DROP).times(o.prio));
-    if (e && "start" in e && !missed) {                                         // stability: stay near last plan
+    if (first) {  // it stays right behind the other one. That's cheap, so the other one isn't moved for it
+      const wait = m.newIntVar(0, o.slide, "");
+      m.addLinearConstraint(sum([start.minus(first.over).minus(wait)]), o.before, o.before).onlyEnforceIf(on);
+      if (first.on) m.addBoolAnd([first.on]).onlyEnforceIf(on);
+      cost.push(wait);
+    } else if (e && "start" in e && !missed) {                                  // stability: stay near last plan
       const was = clock(e.start), moved = m.newIntVar(0, Math.abs(was - lo) + Math.abs(was - hi), "");
       atLeast(moved.minus(start), -was, on);
       atLeast(moved.plus(start), was, on);

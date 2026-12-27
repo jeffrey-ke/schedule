@@ -1,0 +1,13 @@
+--- before
++++ after
+@@ -37,2 +37,10 @@
+ 
+ # The end.
++
++[[event]]
++name = "folding"
++when = ["2026-12-16 19:00"]
++minutes = "1h"
++priority = 50
++slide = "7d"
++follows = "call@2026-12-16"

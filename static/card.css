@@ -50,5 +50,7 @@ dialog form { display: flex; gap: 6px; }
 #oncePicker #onceDay { width: 122px; }
 #oncePicker #onceTime { width: 122px; }
 #onceNow { padding-inline: 8px; }
+#onceAfter { flex: 1 1 60%; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
+#onceAfter.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 #picker button:disabled { opacity: .4; cursor: default; }
 #card.aside { opacity: .25; pointer-events: none; }

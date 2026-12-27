@@ -20,7 +20,7 @@ For whoever changes this next. README.md says what the app does; this says what 
 |---|---|---|---|
 | Planner (`solve.py`) | `solve(desiderata, live, now) -> entries` | No files, no clock, same input gives the same plan. Obeys every rule in `tests/plan_rules.py` | `test_plan_rules.py`, `test_solve.py` |
 | Live file | `write(entries, path, now)`, read back as TOML | What's written reads back equal. People edit it by hand, so its format is public | `test_plan_rules.py` |
-| Desiderata editor | `POST /api/desiderata` (`change_desiderata`) | Changes only that event's lines; comments stay | `test_desiderata_text.py` (golden diffs) |
+| Desiderata editor | `POST /api/desiderata` (`change_desiderata`) | Changes only that event's lines, and its id where another event `follows` it; comments stay | `test_desiderata_text.py` (golden diffs) |
 | Preview | `POST /api/preview` | Exactly what adding would return, or the same refusal; changes nothing. The real operation runs on copies | `test_operations.py`, `test_browser.py` |
 | Operations | `POST /api/edit`, `now`, `reset`, `undo`, `redo` | All or nothing. Returns the whole state. One undo step, which restores both files byte for byte | `test_operations.py`, `test_server.py` |
 | State | `GET /api/state` (`view`) | Everything a page draws. Keeps the plan 14 days ahead (`extend`); that isn't an operation | `test_operations.py` |
@@ -66,6 +66,9 @@ Reading, every minute      run("/api/state") -> extend (only when a day comes wi
   in the plan. It's dropped only if one of them covers it completely. Two never-moving events still can't overlap.
 - A color isn't an event's place in a list: added events leave the list once they're over, and all after them would change. A name picks by its
   letters, and takes the next free color if that one's gone, so now and then adding or deleting an event changes another's.
+- What an event comes after (`follows`) is the id of one entry, so it means that day's judo and not every judo. Only one-offs have it. The
+  file keeps it when the other one is cancelled or deleted: the event then goes by its own `when`, which was set to the end of the other one.
+- The solver adds what comes after another event after that one (`turns`), so `ends` already says when that one is over. A circle is refused.
 - The minimum gap binds the solver, not you: your own pins may be closer.
 - `pinned` on an entry is about that one day: `true` keeps it where it is, `false` lets an event that never moves give way (up to `LOOSE`),
   and without it the event's own `fixed` decides. Dragging sets `wanted_start` and `wanted_end`, not a pin: a move is a wish, priced like

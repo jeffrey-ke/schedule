@@ -35,6 +35,7 @@ def wanted(desiderata, first, last):
                 "full": get("minutes"), "least": get("min_minutes", ev["minutes"]), "slide": get("slide"),
                 "before": get("before"), "after": get("after"), "gap": get("gap"),
                 "priority": ev.get("priority", 1000 if ev.get("fixed") else 0)}
+        want["follows"] = ev.get("follows") if want["once"] and not want["fixed"] else None
         for n in range(first, last + 1):
             day = date.fromordinal(n)
             for when in ev["when"]:
@@ -47,7 +48,8 @@ def wanted(desiderata, first, last):
 def wants_around(desiderata, live, now, horizon_days):
     """With what was changed for one day only: unpinned, or dragged to where it's wanted instead."""
     today = now // 1440
-    days = [date.fromisoformat(e["id"].rsplit("@", 1)[1]).toordinal() for e in live]
+    pairs = [(ev["when"][0][:10], ev["follows"].rsplit("@", 1)[1]) for ev in desiderata["event"] if ev.get("follows")]
+    days = [date.fromisoformat(d).toordinal() for d in [e["id"].rsplit("@", 1)[1] for e in live] + [d for pair in pairs for d in pair]]
     wants = wanted(desiderata, min(days + [today - 1]), max(days + [today + horizon_days + 30]))
     for e in live:
         w = wants.get(e["id"])
@@ -55,8 +57,21 @@ def wants_around(desiderata, live, now, horizon_days):
             w.update(fixed=False, slide=180)
         if w and not w["fixed"] and "wanted_start" in e:
             full = at(e["wanted_end"]) - at(e["wanted_start"])
-            w.update(ideal=at(e["wanted_start"]), full=full, least=min(w["least"], full) if w["least"] < w["full"] else full)
+            w.update(ideal=at(e["wanted_start"]), full=full, least=min(w["least"], full) if w["least"] < w["full"] else full, follows=None)
     return wants
+
+
+def followed(id, wants, old, new, now):
+    """For an event that comes after another one that's planned: (when that one should be over, when it is), travel included."""
+    x = wants[id]["follows"]
+    if not x or not happened(new.get(x, {})):
+        return None
+    w = wants.get(x, {"after": 0})
+    over = at(new[x]["end"]) + w["after"]
+    if x not in wants or w["fixed"] or is_kept(old.get(x), now):
+        return over, over
+    first = followed(x, wants, old, new, now)
+    return (first[0] + w["before"] if first else w["ideal"]) + w["full"] + w["after"], over
 
 
 def happened(e):
@@ -126,6 +141,10 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
         if (due or under_way or pending) and id not in new:
             object_to("missing", id)
 
+    def may_still_come(id):
+        w, e = wants.get(id), old.get(id, {})
+        return bool(w) and not w["fixed"] and not w["follows"] and not e.get("cancelled") and happened(e) and w["ideal"] + w["slide"] >= now + w["before"]
+
     # Each entry on its own
     spans = []  # (id, kind, time after now with travel)
     travel = {ev["name"]: (length(ev.get("before", 0)), length(ev.get("after", 0))) for ev in desiderata["event"]}
@@ -147,8 +166,13 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
                 if s < now and not assumed:
                     object_to("in the past", e)
             else:
-                if abs(s - w["ideal"]) > w["slide"]:
+                other = followed(id, wants, old, new, now)
+                if other and s - w["before"] < other[1]:
+                    object_to("too early", f"{e} comes after {new[w['follows']]}")
+                if (s - w["before"] - other[1] if other else abs(s - w["ideal"])) > w["slide"]:
                     object_to("slide", e)
+                if may_still_come(w["follows"]) and new.get(w["follows"], {}).get("unplaced"):
+                    object_to("too early", f"{e} comes after one that has no place yet")
                 if not w["least"] <= t - s <= w["full"]:
                     object_to("length", e)
                 if s - w["before"] < now:
@@ -202,9 +226,11 @@ def broken_rules(desiderata, live, now, plan, horizon_days=14, missed_slots=()):
 
 
 def cost(desiderata, live, now, plan, horizon_days=14):
-    """priority x (minutes moved + 2 x minutes shortened + 20000 if dropped) + minutes moved from the last plan"""
+    """priority x (minutes moved + 2 x minutes shortened + 20000 if dropped) + minutes moved from the last plan.
+    One that comes after another has moved if it starts later than right after that one's usual time; and instead of the last
+    plan, what counts is how long it waits once that one is over."""
     now, old, total = at(now), {e["id"]: e for e in live}, 0
-    wants = wants_around(desiderata, live, now, horizon_days)
+    wants, new = wants_around(desiderata, live, now, horizon_days), {e["id"]: e for e in plan}
     for e in plan:
         w, was = wants.get(e["id"]), old.get(e["id"], {})
         if w is None or is_kept(was, now) or was.get("cancelled") or w["fixed"] and (w["ideal"] <= now or was.get("happened") is False):
@@ -213,6 +239,10 @@ def cost(desiderata, live, now, plan, horizon_days=14):
             total += w["priority"] * 20000
             continue
         s, t = at(e["start"]), at(e["end"])
+        if other := followed(e["id"], wants, old, new, now):
+            should, over = other
+            total += w["priority"] * (max(0, s - w["before"] - should) + 2 * (w["full"] - (t - s))) + s - w["before"] - over
+            continue
         total += w["priority"] * (abs(s - w["ideal"]) + 2 * (w["full"] - (t - s)))
         if happened(was) and not w["fixed"]:
             total += abs(s - at(was["start"]))

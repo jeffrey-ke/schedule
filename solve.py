@@ -15,6 +15,8 @@ Rules for the live file:
     Add `cancelled = true` beside it and a flexible one isn't made up either.
   - Everything in the future is the solver's, except entries you mark `pinned = true`. `pinned = false` lets a fixed one move that day.
   - wanted_start and wanted_end are where you dragged an entry: that day the solver aims for there instead.
+  - An added event can come after another one: `follows = "judo@2026-12-14"` in the desiderata. It's then wanted as soon as that
+    one is over, and never sooner. When that one is off, it goes by its own time.
   - not_before is written by the solver: the event was missed or skipped until then, and never goes back there.
   - Past occurrences with no entry at all are from before you started: fixed ones are assumed
     to happen as desired, flexible ones are ignored.
@@ -59,7 +61,19 @@ def normalize(ev):
         "before": minutes(ev.get("before", 0)), "after": minutes(ev.get("after", 0)),
         "gap": minutes(ev.get("gap", 0)),
         "once": ev["when"][0][0].isdigit(),  # a one-off: `when` is a date, ["2026-12-15 14:00"], not a day of the week
+        "follows": ev.get("follows") if ev["when"][0][0].isdigit() and not ev.get("fixed") else None,  # the entry it comes after
     }
+
+
+def turns(desiderata):
+    """{the id of each event that comes after another: how many it comes after, one after the other}"""
+    after = {f"{e['name']}@{e['when'][0][:10]}": e["follows"] for e in map(normalize, desiderata["event"]) if e["follows"]}
+
+    def count(id, seen=()):
+        if id in seen:
+            raise ValueError(f"“{id.rsplit('@', 1)[0]}” comes after itself")
+        return 1 + count(after[id], (*seen, id)) if id in after else 0
+    return {id: count(id) for id in after}
 
 
 def expand(desiderata, first, last):
@@ -90,7 +104,7 @@ def that_day(o, e):
         o = dict(o, fixed=False, slide=LOOSE, min=o["dur"])
     if not o["fixed"] and "wanted_start" in e:
         ideal, dur = clock(e["wanted_start"]), clock(e["wanted_end"]) - clock(e["wanted_start"])
-        o = dict(o, ideal=ideal, dur=dur, min=min(o["min"], dur) if o["min"] < o["dur"] else dur)
+        o = dict(o, ideal=ideal, dur=dur, min=min(o["min"], dur) if o["min"] < o["dur"] else dur, follows=None)
     return o
 
 
@@ -117,8 +131,11 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
     postponed = [date.fromisoformat(e["id"].rsplit("@", 1)[1]) for e in live
                  if not kept(e, now) and (still_to_come(e.get("start")) or still_to_come(e.get("wanted_start")))]
     ahead = [d for e in live if not kept(e, now) for d in (e["id"].rsplit("@", 1)[1], e.get("wanted_start", "")[:10]) if d]
+    order, followed = turns(desiderata), {e["follows"] for e in map(normalize, desiderata["event"]) if e["follows"]}
+    ahead += [id.rsplit("@", 1)[1] for id in (*order, *followed)]
     last = max([today + timedelta(days=horizon_days)] + [date.fromisoformat(d) for d in ahead]) + pad
     occs = [that_day(o, prev.get(o["id"])) for o in expand(desiderata, min(postponed + [today - pad]), last)]
+    occs.sort(key=lambda o: order.get(o["id"], 0))  # what comes after another one, after it
 
     # What started, what's pinned, and one-offs at a set time stay where they are, whatever they run into. An event that
     # never moves gives up only the time they take (a dentist during work doesn't cancel work); it's dropped if one covers it all.
@@ -127,6 +144,8 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
         o = events.get(e["id"].rsplit("@", 1)[0], {"before": 0, "after": 0})
         return clock(e["start"]) - o["before"], clock(e["end"]) + o["after"]
     cuts = [travel(e) for e in live if kept(e, now)]
+    # What others can come after: when it's over, travel included (as wanted, as planned, the latest), and whether it's on.
+    ends = {e["id"]: (t, t, t, None) for e in live if kept(e, now) for t in travel(e)[1:]}
     cuts += [(o["ideal"] - o["before"], o["ideal"] + o["dur"] + o["after"]) for o in occs
              if o["once"] and o["fixed"] and prev.get(o["id"], {}).get("happened", True) and not kept(prev.get(o["id"], {}), now)]
 
@@ -161,6 +180,7 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
             s, t = o["ideal"], o["ideal"] + o["dur"]
             if e is None and s <= now:  # from before you started: assume it's happening as desired
                 occupy(s - o["before"], t + o["after"])
+                ends[o["id"]] = (t + o["after"],) * 3 + (None,)
                 if t > now:
                     out.append({"id": o["id"], "start": fmt(s), "end": fmt(t)})
                 continue
@@ -170,11 +190,13 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
                 continue
             if o["once"] or cut_short(o, s, t):
                 occupy(s - o["before"], t + o["after"])
+                ends[o["id"]] = (t + o["after"],) * 3 + (None,)
                 if s <= horizon_end:
                     out.append({"id": o["id"], "start": fmt(s), "end": fmt(t)})
                 continue
             on = m.new_bool_var("")
             occupy(s - o["before"], t + o["after"], on)
+            ends[o["id"]] = (t + o["after"],) * 3 + (on,)
             if o["gap"]:
                 gaps.setdefault(o["name"], []).append(m.new_optional_fixed_size_interval_var(s, o["gap"], on, ""))
             cost.append(o["prio"] * DROP * (1 - on))  # dropped only if a fact (say, late work) runs into it
@@ -183,13 +205,17 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
             continue
 
         yours = e and e.keys() & {"wanted_start", "pinned", "happened", "not_before"}  # what you decided about it    # 3. flexible
-        if o["ideal"] > horizon_end and not yours or (e is None and o["ideal"] < now):
+        first = ends.get(o["follows"])  # what it comes after, unless that's off
+        if o["ideal"] > horizon_end and not (yours or first or o["id"] in followed) or (e is None and o["ideal"] < now):
             continue  # not planned yet, or from before you started
-        lo = max(o["ideal"] - o["slide"], now + o["before"])
+        if first:
+            wanted, over, latest, first_on = first
+            o = dict(o, ideal=wanted + o["before"])
+        lo = now + o["before"] if first else max(o["ideal"] - o["slide"], now + o["before"])
         not_before = max(e["end"] if missed else "", (e or {}).get("not_before", ""))  # "2026-12-14 18:15", or ""
         if not_before:  # never back into a slot it missed
             lo = max(lo, clock(not_before) + o["before"])
-        hi = o["ideal"] + o["slide"]
+        hi = (latest + o["before"] if first else o["ideal"]) + o["slide"]
         if lo > hi:  # no time left where it may go
             out.append(e if missed else entry(o, e, not_before, unplaced=True))
             continue
@@ -200,11 +226,19 @@ def solve(desiderata, live, now, horizon_days=14, log=print):
         footprints.append(m.new_optional_interval_var(start - o["before"], dur + o["before"] + o["after"], end, on, ""))
         if o["gap"]:
             gaps.setdefault(o["name"], []).append(m.new_optional_fixed_size_interval_var(start, o["gap"], on, ""))
-        late = m.new_int_var(0, hi - lo + o["slide"], "")                       # |start - ideal|, only if placed
+        ends[o["id"]] = (o["ideal"] + o["dur"] + o["after"], start + dur + o["after"], hi + o["dur"] + o["after"], on)
+        late = m.new_int_var(0, max(hi - lo + o["slide"], hi - o["ideal"]), "")  # |start - ideal|, only if placed
         m.add(late >= start - o["ideal"]).only_enforce_if(on)
-        m.add(late >= o["ideal"] - start).only_enforce_if(on)
+        if not first:
+            m.add(late >= o["ideal"] - start).only_enforce_if(on)
         cost.append(o["prio"] * (late + 2 * (o["dur"] - dur) + DROP * (1 - on)))
-        if e and "start" in e and not missed:                                   # stability: stay near last plan
+        if first:  # it stays right behind the other one. That's cheap, so the other one isn't moved for it
+            wait = m.new_int_var(0, o["slide"], "")
+            m.add(start - over - wait == o["before"]).only_enforce_if(on)
+            if first_on is not None:
+                m.add_bool_and(first_on).only_enforce_if(on)
+            cost.append(wait)
+        elif e and "start" in e and not missed:                                 # stability: stay near last plan
             moved = m.new_int_var(0, abs(clock(e["start"]) - lo) + abs(clock(e["start"]) - hi), "")
             m.add(moved >= start - clock(e["start"])).only_enforce_if(on)
             m.add(moved >= clock(e["start"]) - start).only_enforce_if(on)

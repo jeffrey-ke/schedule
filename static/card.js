@@ -12,7 +12,7 @@ document.body.insertAdjacentHTML("beforeend", `<form id="card" hidden autocomple
   <div id="picker" hidden>
     <div id="ask"></div>
     <div id="whenPicker"><div id="slots"></div><button type="button" id="more">+ another time</button></div>
-    <div id="oncePicker"><input id="onceDay" type="date" aria-label="Day"><input id="onceTime" type="time" aria-label="Time"><button type="button" id="onceNow">Now</button><button type="button" data-kind="exact">Exactly then</button><button type="button" data-kind="near">As near as possible</button></div>
+    <div id="oncePicker"><button type="button" id="onceNow">Now</button><select id="onceAfter" aria-label="After"></select><input id="onceDay" type="date" aria-label="Day"><input id="onceTime" type="time" aria-label="Time"><button type="button" data-kind="exact">Exactly then</button><button type="button" data-kind="near">As near as possible</button></div>
     <input id="priority" type="range" min="1" max="100" aria-label="Priority">
     <div id="answers"><span id="choices"></span><input id="typed" type="text"></div>
   </div>
@@ -176,12 +176,15 @@ function sentence(w) {
 
 const dateWords = s => toDate(s).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 
+const isAfter = w => w.follows ? state.entries.find(e => e.id === w.follows && e.happened) : undefined;  // the one it comes after, unless that's off
+
 function onceLines(w) {
-  const [at] = w.when, long = [", for ", ["minutes", words(w.minutes)], "."], when = [["once", dateWords(at)], " at ", ["once", hm(at)]];
+  const [at] = w.when, first = isAfter(w), soon = first || at <= state.now, long = [", for ", ["minutes", words(w.minutes)], "."], when = [["once", dateWords(at)], " at ", ["once", hm(at)]];
   if (w.fixed) return [["Once, ", ["once", "exactly"], " on ", ...when, ...long], ["It never moves."]];
   const shrinks = w.min_minutes < w.minutes;
-  return [at <= state.now ? ["Once, ", ["once", "as soon as possible"], ...long] : ["Once, ", ["once", "as near as possible"], " to ", ...when, ...long],
-    [at <= state.now ? "It can wait up to " : "It can move up to ", ["slide", words(w.slide)], at <= state.now ? ", " : " either way, ",
+  const after = first ? [" after ", ["once", first.start ? `${first.name} on ${dateWords(first.start)}` : first.name]] : [];
+  return [soon ? ["Once, ", ["once", "as soon as possible"], ...after, ...long] : ["Once, ", ["once", "as near as possible"], " to ", ...when, ...long],
+    [soon ? "It can wait up to " : "It can move up to ", ["slide", words(w.slide)], soon ? ", " : " either way, ",
       shrinks ? "and can shrink to " : "but ", ["min_minutes", shrinks ? words(w.min_minutes) : "can't shrink"], "."]];
 }
 
@@ -256,8 +259,9 @@ function fillPicker(w) {
   if (open_ === "priority") $("priority").value = w.priority;
   if (open_ === "once") for (const [id, value] of [["onceDay", w.when[0].slice(0, 10)], ["onceTime", w.when[0].slice(11)]])
     if (document.activeElement !== $(id)) $(id).value = $(id).defaultValue = value;
-  const kind = w.fixed ? "exact" : "near";
-  $("onceNow").disabled = w.when[0] <= state.now;
+  const kind = w.fixed ? "exact" : isAfter(w) ? "after" : "near";
+  $("onceNow").disabled = w.when[0] <= state.now && !w.follows;
+  if (open_ === "once") fillAfter(w);
   for (const b of document.querySelectorAll("[data-kind]")) b.classList.toggle("on", b.dataset.kind === kind);
   const slots = w.once ? [] : toSlots(w.when);
   if (open_ === "when" && JSON.stringify(slots) !== JSON.stringify(readSlots())) {
@@ -277,6 +281,21 @@ function fillPicker(w) {
   $("typed").value = $("typed").defaultValue = duration(w[open_]);
 }
 
+function fillAfter(w) {  // what it can come after: everything that isn't over yet, day by day
+  const box = $("onceAfter");
+  if (document.activeElement === box) return;  // its list may be open
+  const days = new Map(), others = state.entries.filter(e => e.happened && e.start && (e.end > state.now || e.id === w.follows) && e.name !== editing());
+  for (const e of others.sort((a, b) => a.start < b.start ? -1 : 1)) {
+    const date = dateWords(column(e.start));
+    if (!days.has(date)) days.set(date, Object.assign(document.createElement("optgroup"), { label: date }));
+    days.get(date).append(new Option(`${e.name}, ${hm(e.start)}`, e.id));
+  }
+  const none = Object.assign(new Option("After…", ""), { hidden: true, disabled: true });  // an iPhone lists hidden ones
+  box.replaceChildren(none, ...days.values());
+  box.value = isAfter(w)?.start ? w.follows : "";
+  box.classList.toggle("on", !!isAfter(w));
+}
+
 function setField(w, field, value) {
   if (field === "minutes") setLength(w, value);
   else if (field !== "fixed") w[field] = value;
@@ -287,6 +306,7 @@ function setField(w, field, value) {
 const NEAR = { fixed: false, priority: 50, slide: 7 * 1440 };  // as near as possible, within a week
 
 function setKind(w, kind) {  // exact: at that time, whatever else is there. near: the solver finds the closest time.
+  w.follows = null;
   if (kind === "exact") Object.assign(w, { fixed: true, priority: null, slide: 0, gap: 0, min_minutes: w.minutes });
   else if (w.fixed) Object.assign(w, NEAR);
 }
@@ -395,11 +415,16 @@ const typedOnce = () => $("onceDay").value && $("onceTime").value ? [`${$("onceD
 for (const id of ["onceDay", "onceTime"]) $(id).onblur = () => {
   const when = typedOnce();
   if (!when) return fill();
-  if ($(id).value !== $(id).defaultValue) save(editing(), w => { w.when = when; });
+  if ($(id).value !== $(id).defaultValue) save(editing(), w => { w.when = when; w.follows = null; });
 };
 $("onceNow").onclick = () => {
   document.activeElement.blur();
-  save(editing(), w => { w.when = [state.now]; });
+  save(editing(), w => { w.when = [state.now]; w.follows = null; });
+};
+$("onceAfter").onchange = () => {
+  const { value } = $("onceAfter");
+  $("onceAfter").blur();
+  save(editing(), w => { if (w.fixed) setKind(w, "near"); w.follows = value; });
 };
 $("oncePicker").onclick = ev => {
   const kind = ev.target.dataset.kind;

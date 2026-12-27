@@ -16,7 +16,7 @@ from solve import clock
 GOLDEN = pathlib.Path(__file__).parent / "golden" / "desiderata"
 WEEK = (GOLDEN / "week.toml").read_text()
 PIANO = {"name": "piano", "when": ["Thu 17:00", "Sun 11:00"], "minutes": 45, "min_minutes": 30, "slide": 60, "priority": 40,
-         "fixed": False, "before": 0, "after": 15, "gap": 0}
+         "fixed": False, "before": 0, "after": 15, "gap": 0, "follows": None}
 DENTIST = {**PIANO, "name": "dentist", "when": ["2026-12-15 14:00"], "minutes": 60, "min_minutes": 60, "slide": 0, "after": 0,
            "priority": None, "fixed": True}
 
@@ -59,6 +59,7 @@ EDITS = {
     "rename": ("judo", {"name": "climbing"}),
     "add": (None, PIANO),
     "add_one_off": (None, DENTIST),
+    "add_after": (None, {**DENTIST, "name": "folding", "fixed": False, "priority": 50, "slide": 7 * 1440, "when": ["2026-12-16 19:00"], "follows": "call@2026-12-16"}),
     "delete": ("judo", None),
 }
 

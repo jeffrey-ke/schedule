@@ -5,7 +5,7 @@
 //            simulated: minutes or null, report: [...], undo: [...], redo: [...] }     It can be saved as JSON.
 //   now:   the real clock, in minutes (plan.js: clock)
 import { DAY, DAYS, Mistake, clock, dateOf, dayNumber, dayOf, dayText, expand, fmt, happened, kept, liveText, nameOf, normalize, thatDay,
-         solve } from "./plan.js";
+         solve, turns } from "./plan.js";
 import { add, change, parse, without } from "./text.js";
 
 const HORIZON = 14;
@@ -74,6 +74,7 @@ function readDesiderata(app) {  // it's edited by hand too, so say what's wrong 
       const odd = desiderata.event.find(e => String(e.name).includes("@"));
       if (odd) throw new Mistake(`“${odd.name}”: a name can't have an @`);
       expand(desiderata, 0, 6);  // any week
+      turns(desiderata);
       return desiderata;
     } catch (e) {
       if (e instanceof Mistake) e.message += ".";
@@ -127,7 +128,7 @@ function extend(app) {
 // The desiderata with every field filled in, durations in minutes, one-offs where they're wanted now.
 const wants = (desiderata, live = []) => desiderata.event.map(ev => asMoved(normalize(ev), live)).map(e => ({
   name: e.name, when: e.when, minutes: e.dur, min_minutes: e.min, slide: e.slide, priority: e.fixed ? null : e.prio, fixed: e.fixed,
-  before: e.before, after: e.after, gap: e.gap, once: e.once }));
+  before: e.before, after: e.after, gap: e.gap, once: e.once, follows: e.follows }));
 
 const idOf = e => `${e.name}@${e.when[0].slice(0, 10)}`;  // of a one-off (normalized)
 const entryOf = (e, live) => live.find(x => x.id === idOf(e)) ?? {};
@@ -137,7 +138,7 @@ function asMoved(e, live) {
   const entry = e.once ? entryOf(e, live) : {};
   if (!("wanted_start" in entry)) return e;
   const { dur, min } = thatDay({ ...e, fixed: false }, entry);
-  return { ...e, when: [entry.wanted_start], dur, min };
+  return { ...e, when: [entry.wanted_start], dur, min, follows: null };
 }
 
 // Whether a one-off (normalized) is done with: it happened, it was cancelled, or there's no time left where it could.
@@ -203,6 +204,7 @@ const WANT = {  // one [[event]] of desiderata.toml, durations in minutes
   name: isName, when: v => Array.isArray(v) && v.length > 0 && v.every(x => typeof x === "string"),
   minutes: whole(5, DAY), min_minutes: whole(5, Infinity), slide: whole(0, 14 * DAY), priority: v => v === null || whole(1, 100)(v),
   fixed: yesNo, before: whole(0, DAY), after: whole(0, DAY), gap: whole(0, 14 * DAY),
+  follows: optional(v => typeof v === "string"),  // the id of what it comes after, as soon as possible; `when` is then worked out from that
 };
 const LIMITS = {
   name: "A name needs 1 to 40 characters, without @, line breaks or special spaces.",
@@ -295,15 +297,23 @@ function toFields(w) {
     fields.priority = w.priority;
     if (w.min_minutes < w.minutes) fields.min_minutes = duration(w.min_minutes);
     lengths(["slide", "gap"]);
+    if (w.follows) fields.follows = w.follows;
   }
   lengths(["before", "after"]);
   return fields;
 }
 
 // A one-off is at one date and time, not yet past. As near as possible to a past time means as soon as possible.
-function checkOnce(w, old, live, now) {
-  const at = isTime(w.when[0]) ? clock(w.when[0]) : refuse(400, "The date and time must look like “2026-12-15 14:00”.");
-  if (old && String(old.when) === String(w.when) && old.fixed === w.fixed) return;
+// One that comes after another is wanted when that one is over.
+function checkOnce(app, w, old, live, now) {
+  let at = isTime(w.when[0]) ? clock(w.when[0]) : refuse(400, "The date and time must look like “2026-12-15 14:00”.");
+  if (old && sameTime(old, w)) return;
+  if (w.follows) {
+    const first = view(app).entries.find(e => e.id === w.follows && e.happened && "start" in e);
+    if (!first) refuse(400, `${w.follows.split("@")[0]} isn't on the schedule, so nothing can come after it.`);
+    at = clock(first.end) + first.after + w.before;
+    w.when = [fmt(at)];
+  }
   if (at < now) {
     if (w.fixed) refuse(400, "That time has already passed.");
     w.when = [fmt(now)];
@@ -311,6 +321,8 @@ function checkOnce(w, old, live, now) {
   const id = `${w.name}@${w.when[0].slice(0, 10)}`;
   if (live.some(e => e.id === id && started(e, now))) refuse(400, `There was already a ${w.name} that day. Give this one another name.`);
 }
+
+const sameTime = (a, b) => String(a.when) === String(b.when) && a.fixed === b.fixed && a.follows === b.follows;
 
 const HM = "([01]\\d|2[0-3]):[0-5]\\d";
 const DATED = new RegExp(`^\\d{4}-\\d\\d-\\d\\d ${HM}$`), WEEKLY = new RegExp(`^(${DAYS.join("|")}|daily|weekdays|weekend) ${HM}$`);
@@ -320,6 +332,7 @@ function check(w, others) {
   if (!w.fixed && w.priority === null) refuse(400, "An event that can move needs a priority.");
   if (w.min_minutes > w.minutes) refuse(400, "Its shortest length can't be more than its length.");
   if (w.when.length === 1 && DATED.test(w.when[0])) return;  // a one-off: checkOnce
+  if (w.follows) refuse(400, "Only something that happens once can come after another event.");
   if (!w.when.every(x => WEEKLY.test(x))) refuse(400, "Each time must look like “Mon 16:45”.");
   try {
     expand({ event: [toFields(w)] }, 0, 6);
@@ -353,9 +366,9 @@ function changeDesiderata(app, body) {
     const this_ = req.name === null ? null : { event: [events[i]] }, shown = this_ && wants(this_, live)[0];  // as its card showed it
     let old = shown;
     if (/^\d/.test(req.event.when[0])) {
-      checkOnce(req.event, shown, live, now);
+      checkOnce(app, req.event, shown, live, now);
       const mine = this_ ? entryOf(normalize(events[i]), live) : {};
-      if (shown && (String(shown.when) !== String(req.event.when) || shown.fixed !== req.event.fixed)) {
+      if (shown && !sameTime(shown, req.event)) {
         // wanted at another time: forget where it was planned or moved to, and write down all the card says
         live = forget(req.name);
         old = wants(this_)[0];
@@ -375,12 +388,23 @@ function changeDesiderata(app, body) {
       const both = changed.some(k => k === "fixed" || k === "min_minutes") ? ["min_minutes", "slide", "priority", "gap"] : [];  // they change which other fields apply
       for (const k of [...changed, ...both]) if (!(k in fields)) updates[k] = undefined;
       text = orRefuse(400, "", () => change(text, i, updates));
+      events.forEach((e, n) => {  // what comes after it knows it by its id, so by its name and, if it's a one-off, its date
+        if (!e.follows || nameOf(e.follows) !== old.name || (old.once && dateOf(e.follows) !== old.when[0].slice(0, 10))) return;
+        const id = `${now_.name}@${now_.once ? now_.when[0].slice(0, 10) : dateOf(e.follows)}`;
+        if (id !== e.follows) text = change(text, n, { follows: id });
+      });
       if (now_.name !== old.name) live = renamed(live, old.name, now_.name);
       label = `${now_.name}: ${describe(shown, now_)}`;
     }
   }
   if (text === oldText && JSON.stringify(live) === JSON.stringify(readLive(app))) return view(app);
-  resolve(app, live, now, parse(text));
+  const desiderata = parse(text);
+  try {
+    turns(desiderata);
+  } catch {
+    refuse(400, `${req.event.follows.split("@")[0]} already comes after ${req.event.name}.`);
+  }
+  resolve(app, live, now, desiderata);
   app.desiderata = text;
   return done(app, label, before, [text, oldText]);
 }
@@ -401,7 +425,8 @@ const WORDS = { minutes: "length", min_minutes: "shortest", slide: "can move", p
 function describe(old, now) {  // "priority 60 → 80, length 1h → 1h30m"
   const said = [];
   if (now.name !== old.name) said.push(`renamed from ${old.name}`);
-  if (String(now.when) !== String(old.when)) said.push("new time");
+  if (now.follows && now.follows !== old.follows) said.push(`after ${now.follows.split("@")[0]}`);
+  else if (String(now.when) !== String(old.when)) said.push("new time");
   if (now.fixed !== old.fixed) said.push(now.fixed ? "never moves" : "can move now");
   for (const [k, word] of Object.entries(WORDS)) {
     const follows = k === "min_minutes" && old[k] === old.minutes && now[k] === now.minutes;
