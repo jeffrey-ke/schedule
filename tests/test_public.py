@@ -23,7 +23,7 @@ def files():
 
 def test_the_owners_files_stay_out_of_git():
     assert not {"desiderata.toml", "live.toml", "live.bak.toml"} & set(git(ROOT, "ls-files").stdout.splitlines())
-    for name in ["desiderata.toml", "live.toml", "live.bak.toml", "live 2026-12-26.toml", "desiderata 2026-12-26.toml"]:
+    for name in ["desiderata.toml", "live.toml", "live.bak.toml", "live 2026-12-26.toml", "desiderata 2026-12-26.toml", "schedule report 2026-12-26.txt"]:
         assert git(ROOT, "check-ignore", "-q", name).returncode == 0, name
 
 
@@ -64,6 +64,10 @@ def test_ordinary_work_can_be_pushed(push):
 
 def test_a_copy_of_the_owners_schedule_cant_be_pushed_from_any_folder(push):
     assert not push("copies/live 2026-12-26.toml")
+
+
+def test_a_problem_report_cant_be_pushed(push):
+    assert not push("copies/schedule report 2026-12-26.txt")
 
 
 def test_the_owners_schedule_cant_be_pushed_even_once_its_deleted_again(push):

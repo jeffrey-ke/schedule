@@ -50,7 +50,7 @@ async function run(path, body, { select, accept, say, revert } = {}) {
   try {
     const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
     const j = await r.json();
-    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : r.statusText);
+    if (!r.ok) throw Object.assign(new Error(typeof j.detail === "string" ? j.detail : r.statusText), { refused: true });
     const before = state;
     state = j;
     if (select !== undefined) selected = select;
@@ -61,6 +61,7 @@ async function run(path, body, { select, accept, say, revert } = {}) {
   } catch (e) {
     if (revert) revert();
     message(e.message, true);
+    if (!e.refused) reportError(e);  // a mistake in here: the browser's own way to say so
   } finally {
     clearTimeout(slow);
     busy = false;

@@ -2,8 +2,8 @@
 # This repository is public. Nothing goes up with the owner's schedule or a personal email address anywhere in its commits, even one that a later commit took out.
 while read -r _ commit _ _; do
   case $commit in *[!0]*) ;; *) continue ;; esac  # a branch being deleted
-  if [ -n "$(git log --format=%h "$commit" --not --remotes -- ':(glob)**/desiderata*.toml' ':(glob)**/live*.toml')" ]; then
-    echo "Not pushed: these commits contain desiderata.toml or live.toml, which are private." >&2; exit 1
+  if [ -n "$(git log --format=%h "$commit" --not --remotes -- ':(glob)**/desiderata*.toml' ':(glob)**/live*.toml' ':(glob)**/schedule report*')" ]; then
+    echo "Not pushed: these commits contain desiderata.toml, live.toml or a problem report, which are private." >&2; exit 1
   fi
   if git log --format='%ae%n%ce' "$commit" --not --remotes | grep -qv noreply; then
     echo "Not pushed: a commit has a personal email address. Use GitHub's no-reply one (git config user.email) and make the commit again." >&2; exit 1

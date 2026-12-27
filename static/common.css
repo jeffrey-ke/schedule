@@ -14,8 +14,8 @@ button:hover { background: #f3f4f6; }
 button:disabled { color: #b6bac2; cursor: default; background: #fff; }
 
 #ops, #bar > button { transition: opacity .1s; }
-.busy #bar button, .busy #ops button, .busy .fc-event { pointer-events: none; }
-.busy #ops, .busy #bar > button { opacity: .35; transition-delay: .1s; }  /* the delay hides it for instant operations */
+.busy #bar button:not(.always), .busy #ops button, .busy .fc-event { pointer-events: none; }
+.busy #ops, .busy #bar > button:not(.always) { opacity: .35; transition-delay: .1s; }  /* the delay hides it for instant operations */
 
 #status { display: flex; gap: 16px; padding: 6px 16px 0; min-height: 26px; color: var(--muted); font-size: 13px; }
 #status .error { color: var(--bad); }

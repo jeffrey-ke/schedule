@@ -39,8 +39,11 @@ for (const name of ["index.html", "desiderata.html"]) {
   fs.writeFileSync(add(name), html);
 }
 
-await build({ entryPoints: [path.join(here, "worker.js")], outfile: add("worker.js"), bundle: true, minify: true, format: "esm",
-              target: "safari17", external: ["node:*"], logLevel: "warning" });
+const VERSION = JSON.stringify(process.env.GITHUB_SHA?.slice(0, 7) ?? "not published");  // a report says which commit it's about
+for (const name of ["worker.js", "report.js"]) {
+  await build({ entryPoints: [path.join(here, name)], outfile: add(name), bundle: true, minify: true, format: "esm", define: { VERSION },
+                target: "safari17", external: ["node:*"], logLevel: "warning" });
+}
 
 // What offline.js keeps on the phone. Any change to a file makes it a new version.
 const sum = data => crypto.createHash("sha256").update(data).digest("base64");

@@ -1,11 +1,12 @@
 // Loaded before the pages' own scripts. There's no server on the phone: whatever they fetch from /api is answered by worker.js.
-// It also adds what only the phone needs: starting out, and copies of the files.
+// It also adds what only the phone needs: starting out, copies of the files, and reporting a problem.
 
 const phone = (() => {
   const worker = new Worker("worker.js", { type: "module" }), waiting = new Map();
   let last = 0, broken = null;
   worker.onmessage = ({ data: { id, ...reply } }) => { waiting.get(id)(reply); waiting.delete(id); };
-  worker.onerror = () => {
+  worker.onerror = e => {
+    wrong(e);
     broken = { status: 500, body: { detail: "The planner couldn't start. Close this and open it again." } };
     for (const done of waiting.values()) done(broken);
   };
@@ -13,6 +14,15 @@ const phone = (() => {
   const two = n => String(n).padStart(2, "0");
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
   const now = () => { const d = new Date(); return `${today()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+
+  // Errors nobody expected, for Report a problem. Kept here and not by the worker, which may be what's wrong.
+  const wrong = e => {
+    const error = e.reason ?? e.error;
+    const entry = { at: now(), page: location.pathname, error: error ? `${error}\n${error.stack ?? ""}` : e.message };
+    localStorage.problems = JSON.stringify([...JSON.parse(localStorage.problems ?? "[]"), entry].slice(-20));
+  };
+  addEventListener("error", wrong);
+  addEventListener("unhandledrejection", wrong);
 
   // ask("/api/edit", {...}) -> { status, body }
   const ask = (path, body) => broken ? Promise.resolve(broken) : new Promise(done => {
@@ -64,8 +74,12 @@ const phone = (() => {
     const { status, body } = await ask("/api/files");
     if (status !== 200) return message(body.detail, true);
     const files = ["desiderata", "live"].map(name => new File([body[name]], `${name} ${today()}.toml`, { type: "text/plain" }));
+    await give(files).catch(e => message(`That copy couldn't be saved: ${e.message}`, true));
+  }
+
+  async function give(files) {  // to another app, or as downloads
     if (navigator.canShare?.({ files })) {
-      return navigator.share({ files }).catch(e => { if (e.name !== "AbortError") message(`That copy couldn't be saved: ${e.message}`, true); });
+      return navigator.share({ files }).catch(e => { if (e.name !== "AbortError") throw e; });
     }
     for (const file of files) {
       const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
@@ -98,14 +112,16 @@ const phone = (() => {
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    const add = (label, title, onclick) =>
-      document.getElementById("menu")?.append(Object.assign(document.createElement("button"), { textContent: label, title, onclick }));
+    const add = (label, title, onclick, className = "") =>
+      document.getElementById("menu")?.append(Object.assign(document.createElement("button"), { textContent: label, title, onclick, className }));
     add("Save a copy", "Save both files somewhere else: deleting this from your phone deletes the schedule", save);
     add("Open a copy", "Replace what's here with files you saved (you can undo this)", async () => open(await choose(), "Opened your copy."));
+    add("Report a problem", "Make a file of what happened lately, for whoever looks into it",
+        async () => (await import("./report.js")).report(now()), "always");  // also while the planner is busy: it may be stuck
   });
 
   // Keeps the app itself on the phone too, for when there's no signal (offline.js). Where the browser won't, all the rest still works.
   addEventListener("load", () => navigator.serviceWorker?.register("offline.js").catch(() => {}));
 
-  return { ask, network };
+  return { ask, give, network };
 })();

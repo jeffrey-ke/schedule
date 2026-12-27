@@ -2,6 +2,7 @@
 import readline from "node:readline";
 import { operate } from "../phone/app.js";
 import { liveText, minutes, solve } from "../phone/plan.js";
+import { earlier, finished } from "../phone/record.js";
 import { asBytes, loadSolver } from "../phone/solver.js";
 
 const solver = await loadSolver();
@@ -16,6 +17,8 @@ const calls = {
     const entries = solve(desiderata, live, now, watched, { horizonDays: horizon, log: line => lines.push(line) });
     return { entries, lines, problem: Buffer.from(asBytes(problem)).toString("base64") };
   },
+  finished: ({ step, before, after }) => finished(step, before, after),
+  earlier: ({ state }) => earlier(state),
   operate: ({ state, path, body, now }) => operate(state, path, body, { now, solver }),
 };
 

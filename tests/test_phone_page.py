@@ -5,6 +5,7 @@ BROWSER=webkit runs them in the engine of the iPhone's Safari (uv run playwright
 """
 import functools
 import http.server
+import json
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import threading
 import tomllib
 
 import conftest
+import explain
 import test_browser
 from solve import clock
 from test_browser import *  # noqa: F403  the tests themselves
@@ -130,7 +132,7 @@ def test_the_page_stays_quiet_until_you_ask(app):
     page = app.open()
     assert app.buttons("#bar") == ["Next →", "Undo", "+", "⋯"]
     page.get_by_role("button", name="More", exact=True).click()
-    assert app.buttons("#menu") == ["Redo", "Priorities", "Follow the clock", "Start over", "Save a copy", "Open a copy"]
+    assert app.buttons("#menu") == ["Redo", "Priorities", "Follow the clock", "Start over", "Save a copy", "Open a copy", "Report a problem"]
 
 
 def test_what_moved_into_the_menu_still_works(app):
@@ -336,6 +338,116 @@ def test_a_phone_sized_screen_can_open_it(app):
     app.first()
     box = app.page.get_by_role("dialog").bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+# ---- What happened, for when something goes wrong
+
+def report(app, wrong=""):
+    """Report a problem -> what's in the file it shares."""
+    app.page.evaluate("""() => { navigator.canShare = () => true;
+        navigator.share = async ({ files: [file] }) => { window.shared = [file.name, await file.text()]; } }""")
+    app.pick("Report a problem")
+    dialog = app.page.get_by_role("dialog")
+    dialog.get_by_role("textbox").fill(wrong)
+    dialog.get_by_role("button", name="Share").click()
+    app.page.wait_for_function("!!window.shared")
+    name, text = app.page.evaluate("window.shared")
+    assert name == f"schedule report {MON}.txt"
+    dialog.get_by_role("button", name="Close").click()
+    return json.loads(text)
+
+
+def test_a_report_says_what_was_done_and_what_it_changed(app):
+    app.open()
+    app.drag_edge("bottom", "Mon", "16:30", "17:30")
+    app.choose("Lengthen")
+    refused = app.page.evaluate("id => phone.ask('/api/edit', { id, start: '2026-12-13 09:00' })", f"call@{WED}")
+    app.state()  # looking changes nothing
+    r = report(app, "judo moved")
+    assert r["wrong"] == "judo moved" and r["at"] == f"{MON} 08:00"
+    assert r["desiderata"] == WEEK and tomllib.loads(r["live"])["entry"]
+    assert "judo" in r["screen"]["text"]
+    longer, last = r["steps"][-2:]
+    assert (longer["path"], longer["body"]["id"], longer["did"], longer["status"]) == ("/api/edit", f"work@{MON}", "work +60 min", 200)
+    was, now = longer["changed"]["entries"][f"judo@{MON}"]
+    assert (was["start"], now["start"]) == (f"{MON} 16:45", app.entry("judo", MON)["start"])
+    assert last["status"] == refused["status"] == 400 and last["said"] == refused["body"]["detail"] and not last["changed"]
+    read = "\n".join(explain.explain(r))
+    assert f"MOVED judo@{MON}: {MON} 16:45" in read and "REFUSED (400)" in read and "gives something else" not in read
+
+
+def test_a_report_leads_back_from_the_schedule_as_it_is_now(app):
+    """So whoever reads it can work out how everything was before each change."""
+    app.open()
+    before = app.ask("/api/files")
+    app.click("Next →")
+    judo = next(e for e in app.state()["desiderata"] if e["name"] == "judo")
+    event = {k: v for k, v in judo.items() if k != "once"}
+    app.ask("/api/desiderata", {"name": "judo", "event": {**event, "priority": 12}})
+    app.undo()
+    app.saves(lambda: app.pick("Redo"))
+    r = report(app)
+    assert [s["path"] for s in r["steps"][-4:]] == ["/api/now", "/api/desiderata", "/api/undo", "/api/redo"]
+    entries, text = {e["id"]: e for e in tomllib.loads(r["live"])["entry"]}, r["desiderata"]
+    for step in reversed(r["steps"][-4:]):
+        for id, (was, now) in step["changed"].get("entries", {}).items():
+            assert entries.pop(id, None) == now
+            if was:
+                entries[id] = was
+        if "desiderata" in step["changed"]:
+            at, was, now = step["changed"]["desiderata"]
+            assert text[at:at + len(now)] == now
+            text = text[:at] + was + text[at + len(now):]
+    assert text == before["desiderata"] and entries == {e["id"]: e for e in tomllib.loads(before["live"])["entry"]}
+
+
+def test_what_never_finished_is_in_the_report(app):
+    app.open()
+    app.page.route("**/cpsat.wasm", lambda route: None)  # the planner never comes
+    app.page.goto(app.server.url + "/index.html")
+    r = report(app)
+    assert r["steps"][-1]["path"] == "/api/state" and "status" not in r["steps"][-1]
+
+
+def test_errors_in_the_page_are_in_the_report_even_after_closing_it(app):
+    app.open()
+    app.page.evaluate("() => { Promise.reject(new Error('a stray one')); }")
+    app.page.evaluate("() => { render = () => { throw new Error('cannot draw it'); }; }")
+    app.page.get_by_role("button", name="Next →", exact=True).click()
+    expect(app.page.locator("#message")).to_have_text("cannot draw it")
+    app.page.wait_for_function("localStorage.problems.includes('cannot draw it')")
+    assert len(app.errors) == 2
+    app.errors.clear()
+    app.goto("/")
+    errors = report(app)["errors"]
+    assert ["a stray one" in errors[0]["error"], "cannot draw it" in errors[1]["error"]] == [True, True] and errors[0]["at"] == f"{MON} 08:00"
+
+
+def test_it_remembers_a_hundred_changes_and_those_from_before_it_did(app):
+    app.open()
+    app.click("Next →")
+    app.page.evaluate("""() => new Promise(done => { const open = indexedDB.open("keyval-store"); open.onsuccess = () => {
+        const change = open.result.transaction("keyval", "readwrite"); change.objectStore("keyval").delete("log"); change.oncomplete = done; }; })""")
+    app.page.evaluate("phone.ask('/api/now', { now: '2026-12-14 20:00' })")
+    steps = report(app)["steps"]
+    assert steps[-2]["did"] == "change current event" and steps[-2]["changed"]["simulated"]
+    assert steps[-1]["path"] == "/api/now"
+    app.page.evaluate("""async () => { for (let i = 0; i < 105; i++)
+        await phone.ask('/api/now', { now: `2026-12-14 16:${String(i % 60).padStart(2, '0')}` }); }""")
+    app.page.evaluate("window.shared = null")
+    assert len(report(app)["steps"]) == 100
+
+
+def test_a_report_can_be_copied_instead_and_says_who_its_for(app):
+    app.open()
+    app.page.evaluate("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } })")
+    app.pick("Report a problem")
+    dialog = app.page.get_by_role("dialog")
+    expect(dialog).to_contain_text("never")
+    assert app.page.evaluate("document.activeElement.tagName") != "TEXTAREA"  # it doesn't bring up the keyboard
+    dialog.get_by_role("button", name="Copy").click()
+    expect(dialog).to_contain_text("Copied")
+    assert json.loads(app.page.evaluate("window.copied"))["steps"]
 
 
 # ---- Without a signal, and new versions
