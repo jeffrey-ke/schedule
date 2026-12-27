@@ -1,0 +1,54 @@
+/* The card that describes an event, on both pages. */
+/* The card is a sentence in the event's own color. Each underlined value opens its picker below. */
+#card { position: fixed; z-index: 50; width: 370px; overflow-y: auto; padding: 18px 20px 16px;
+        border-radius: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, .28); --soft: color-mix(in srgb, currentColor 84%, transparent); }
+#card input { font: inherit; }
+#top { display: flex; align-items: center; gap: 10px; }
+#name { flex: 1; min-width: 0; padding: 0; border: 0; border-bottom: 2px solid transparent; outline: 0; background: none; color: inherit; }
+#card #name { font-size: 26px; font-weight: 700; }
+#name:hover, #name:focus, #name:placeholder-shown { border-color: currentColor; }
+#name::placeholder { color: var(--soft); }
+#close { padding: 0 4px; font-size: 24px; line-height: 1; }
+#sentence { font-size: 18px; font-weight: 600; line-height: 1.55; color: var(--soft); }
+#sentence p { margin: 10px 0 0; }
+#card .plain { border: 0; background: none; color: inherit; }
+#sentence button { display: inline; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--on); font: inherit; white-space: normal;
+                   text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#sentence button:hover, #sentence button.open { background: color-mix(in srgb, currentColor 18%, transparent); }
+
+#picker { margin-top: 14px; padding: 12px; border-radius: 10px; background: #fff; color: var(--ink); }
+#every { margin: 6px 0 2px; font-size: 13px; }
+#picker #ask { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+#picker input[type=text], #picker input[type=time] { padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; width: 90px; color: var(--ink); }
+#picker input[type=time] { width: 122px; }
+#answers { display: flex; flex-wrap: wrap; gap: 6px; }
+#choices { display: contents; }
+#picker button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+#priority { width: 100%; margin: 0; }
+.slot { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.days { display: flex; gap: 2px; }
+.days button { width: 23px; padding: 3px 0; font-size: 12px; text-align: center; }
+#foot { display: flex; gap: 16px; margin-top: 16px; }
+#addIt { border: 0; padding: 4px 16px; font-weight: 600; color: var(--ink); }
+#foot { align-items: center; }
+#card .link { padding: 0; border: 0; background: none; color: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+#card .link:hover { text-decoration-thickness: 2px; }
+dialog { width: 400px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); box-shadow: 0 8px 30px rgba(0, 0, 0, .18); }
+dialog::backdrop { background: rgba(0, 0, 0, .2); }
+dialog form { display: flex; gap: 6px; }
+#edge { width: fit-content; right: auto; bottom: auto; margin: 0; padding: 8px; }
+#edge::backdrop { background: none; }
+#edge button { text-align: left; font-weight: 600; }
+#edge small { display: block; color: var(--muted); font-weight: 400; }
+#foot { display: flex; justify-content: space-between; margin-top: 14px; }
+.link { padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; }
+.link:hover { background: none; color: var(--ink); text-decoration: underline; }
+#landing { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent); font-size: 14px; }
+.fc-event.draft { opacity: .75; outline: 2px dashed var(--ink); }
+#picker input[type=date] { padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; width: 140px; color: var(--ink); }
+#oncePicker { display: flex; flex-wrap: wrap; gap: 8px 6px; }
+#oncePicker #onceDay { width: 122px; }
+#oncePicker #onceTime { width: 122px; }
+#onceNow { padding-inline: 8px; }
+#picker button:disabled { opacity: .4; cursor: default; }
+#card.aside { opacity: .25; pointer-events: none; }

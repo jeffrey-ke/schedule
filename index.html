@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Schedule</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="Schedule">
+<script src="fullcalendar.js"></script>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="card.css">
+<style>
+  #target { display: flex; align-items: center; gap: 8px; margin-right: 6px; white-space: nowrap; }
+  #target b { font-size: 16px; }
+  .when { color: var(--muted); }
+  #bar #status { flex: 1; min-width: 0; min-height: 0; padding: 0 10px; line-height: 1.3; }
+
+  /* What you can do with the event you clicked, just over it. Blue: at another time. Red: not at all. */
+  #ops { position: fixed; z-index: 40; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+         box-shadow: 0 6px 22px rgba(0, 0, 0, .2); white-space: nowrap; }
+  #ops p { display: flex; align-items: center; gap: 6px; margin: 0 0 7px; }
+  #ops div { display: flex; gap: 6px; }
+  #ops.aside { opacity: .25; pointer-events: none; }
+  #ops .later { background: #dbeafe; border-color: #bfdbfe; color: #1e40af; }
+  #ops .later:hover { background: #bfdbfe; }
+  #ops .off { background: #fee2e2; border-color: #fecaca; color: #991b1b; }
+  #ops .off:hover { background: #fecaca; }
+
+  #menu { inset: 50px 16px auto auto; margin: 0; padding: 5px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink);
+          box-shadow: 0 6px 22px rgba(0, 0, 0, .2); }
+  #menu > * { display: block; width: 100%; padding: 6px 12px; border: 0; border-radius: 6px; color: inherit; text-align: left; text-decoration: none; }
+  #menu > :hover:not(:disabled) { background: #f3f4f6; }
+  #menu > :disabled { color: #b6bac2; }
+  .fc-event.pushed { outline: 2px dashed var(--ink); outline-offset: 1px; }  /* where it would go, if you added the event on the card */
+  .pill { padding: 1px 7px; border-radius: 9px; background: var(--now); color: #fff; font-size: 11px; font-weight: 600; }
+  .fc-event.past { opacity: .35; }
+  .fc-event.missed .fc-event-title, .fc-event.missed .fc-event-time { text-decoration: line-through; }
+  .fc-event.pinned.fc-event-start::after { content: "📌"; position: absolute; inset: auto 4px 1px auto; background: none; font-size: 11px; line-height: 14px; }
+  .fc-event.pinned.always.fc-event-start::after { font-size: 9px; filter: grayscale(1); opacity: .5; }  /* as it is every week */
+  .fc-event.current { opacity: 1; outline: 3px solid var(--now); outline-offset: 1px; box-shadow: 0 2px 12px rgba(220, 38, 38, .45); }
+  .fc-event.current.fc-event-start::after { content: "Current"; position: absolute; right: 3px; top: 3px; padding: 0 6px;
+         border-radius: 8px; background: var(--now); color: #fff; font-size: 10px; line-height: 15px; font-weight: 600; }
+
+  /* Every event at its priority, 1 to 100, and the ones that never move after the end. */
+  #line { display: flex; gap: 28px; margin: 6px 16px 2px; font-size: 12px; }
+  #axis { position: relative; flex: 1; border-bottom: 2px solid #c4c8cf; margin-bottom: 18px; }
+  #axis .tick { position: absolute; top: 100%; padding-top: 3px; transform: translateX(-50%); color: var(--muted); font-size: 11px; }
+  #axis .tick:first-child { transform: none; margin-left: -1%; }
+  #axis .stem { position: absolute; bottom: 0; width: 2px; margin-left: -1px; }
+  .chip { padding: 1px 8px; border: 0; border-radius: 9px; font-size: 12px; line-height: 17px; }
+  #axis .chip { position: absolute; z-index: 1; transform: translateX(-50%); }
+  .chip:hover, .chip.on { outline: 2px solid var(--ink); outline-offset: 1px; background: var(--c); }
+  .chip.now { outline: 2px solid var(--now); outline-offset: 1px; }
+  #nevers { display: flex; flex-wrap: wrap; align-content: flex-end; gap: 4px; max-width: 300px; }
+  #nevers div { width: 100%; color: var(--muted); font-size: 11px; }
+</style>
+<style id="today"></style>
+<link rel="stylesheet" href="handheld.css">
+</head>
+<body>
+<div id="bar">
+  <div id="target"></div>
+  <button id="next" onclick="nextEvent()">Next →</button>
+  <div id="status"><span id="message"></span><span id="dropped"></span></div>
+  <button id="undo" onclick="history_('undo')">Undo</button>
+  <button id="add" aria-label="Add event" title="Add something that happens once" onclick="addSoon()">+</button>
+  <button aria-label="More" title="More" popovertarget="menu">⋯</button>
+  <div id="menu" popover onclick="this.hidePopover()">
+    <a href="desiderata.html">Desiderata</a>
+    <button id="redo" onclick="history_('redo')">Redo</button>
+    <button title="Show or hide every event on a line by priority" onclick="toggleLine()">Priorities</button>
+    <button id="follow" title="Let your computer's clock decide the current event" onclick="setNow(null)">Follow the clock</button>
+    <button title="Re-plan from desiderata.toml alone (you can undo this)" onclick="startOver()">Start over</button>
+  </div>
+</div>
+<div id="ops" hidden></div>
+<div id="line" hidden><div id="axis"></div><div id="nevers"></div></div>
+<div id="cal"></div>
+
+<script src="page.js"></script>
+<script src="common.js"></script>
+<script src="card.js"></script>
+<script src="handheld.js"></script>
+<script>
+// selected: the clicked event's id
+const clicked = () => state.entries.find(e => e.id === selected && e.start);
+
+const edit = (id, change, revert) =>
+  run("/api/edit", { id, ...change }, { select: null, say: before => `${state.undo}. ${changes(before)}`, revert });
+const setNow = now => run("/api/now", { now }, { select: null, say: () => "" });
+const nextEvent = () => setNow(upNext().start);
+const startOver = () => run("/api/reset", {}, { select: null, say: () => "Started over from desiderata.toml." });
+
+function select(id) {
+  if (!state || (id === selected && !draft)) return;
+  draft = null;
+  selected = id;
+  moving = open_ = null;
+  editingIt = false;
+  render();
+  place();
+  placeOps();
+  uncover();
+}
+
+// ---- Colors. A name has the same one on every day: the one its letters point to, or the next that no other name has. Only the page
+// knows about them. They're as far apart as 16 soft colors get, for color-blind eyes too, and none is near the red of the current event.
+
+const PALETTE = ["#aaa065", "#daeaae", "#d99cb8", "#a5f3e3", "#d6d2fd", "#ecd2be", "#b58ebe", "#c1908f",
+                 "#c7c98c", "#a7ace4", "#a6c6f9", "#b1d5dc", "#9dbb97", "#d2a979", "#f3afb8", "#7ac9d7"];
+let colors = new Map();  // each name's, as of the last render
+const color = e => colors.get(e.name) ?? "#9ca3af";  // gray: it has no name yet
+
+function giveColors() {  // weekly events choose first, then added ones, then what's over; with more names than colors, those repeat
+  const [weekly, added] = [false, true].map(once => state.desiderata.filter(w => w.once === once));
+  const names = new Set([...weekly, ...added, ...(draft ? [draft] : []), ...state.entries].map(e => e.name).filter(Boolean));
+  const free = new Set(PALETTE);
+  colors = new Map([...names].map(name => {
+    let i = [...name].reduce((sum, letter) => (sum * 31 + letter.codePointAt()) % 9973, 7) % PALETTE.length;
+    while (free.size && !free.has(PALETTE[i])) i = (i + 1) % PALETTE.length;
+    free.delete(PALETTE[i]);
+    return [name, PALETTE[i]];
+  }));
+}
+
+// ---- The card (card.js) opens for a new event, or with Edit for one that hasn't started. One that didn't fit isn't on the
+// calendar, so there's nowhere for the box with Edit: its card opens right away.
+
+let editingIt = false;
+function current() {
+  if (draft) return draft;
+  const e = state.entries.find(e => e.id === selected);
+  return e && !e.started && e.happened && (editingIt || !e.start) ? state.desiderata.find(w => w.name === e.name) : undefined;
+}
+function openCard() {
+  editingIt = true;
+  render();
+  place();
+}
+function follow(name, event) {  // it may have a new name or date, or no longer be on that day
+  const same = `${event.name}@${selected?.split("@")[1]}`;
+  const e = state.entries.find(e => e.id === same) || comingUp(event.name);
+  selected = e?.id ?? null;
+  if (e?.start) calendar.gotoDate(toDate(column(e.start)));
+}
+const anchor = () => document.querySelector(draft ? ".fc-event.draft" : `.fc-event[data-id="${CSS.escape(selected)}"]`) || $("add");
+
+function startDraft(when, minutes, rest) {
+  selected = null;
+  editingIt = false;
+  open_ = "once";
+  draft = { name: "", when: [when], minutes, min_minutes: minutes, before: 0, after: 0, gap: 0, once: true, ...rest };
+  render();
+  place();
+}
+const addSoon = () => startDraft(state.now, 60, NEAR);
+function addAt({ start, end }) {
+  calendar.unselect();
+  drew();
+  if (fmt(start) < state.now) return message("That time has already passed.", true);
+  startDraft(fmt(start), Math.min((end - start) / 60000, 1440), { fixed: true, priority: null, slide: 0 });
+}
+
+function dropped(info) {
+  const { id, start, end } = info.event;
+  if (id) return edit(id, { start: fmt(start), end: fmt(end) }, info.revert);
+  if (fmt(start) < state.now) { info.revert(); return message("Can't move something into the past.", true); }
+  save(null, x => { x.when = [fmt(start)]; }, info.revert);  // the new one on the card
+}
+
+// Move to…: with one day on screen there's no other to drag it to, so the next tap on a day (handheld.js) sends it there.
+let moving = null;  // the event that's waiting for that tap, while it stays selected
+function toDay(date) {  // returns whether the tap was for that
+  const e = clicked();
+  if (!e || moving !== e.id) return false;
+  const by = Math.round((toDate(date) - toDate(column(e.start).slice(0, 10) + " 00:00")) / 86400000);
+  const [start, end] = [e.start, e.end].map(s => { const d = toDate(s); d.setDate(d.getDate() + by); return fmt(d); });
+  moving = null;
+  if (start < state.now) message("Can't move something into the past.", true);
+  else {
+    calendar.gotoDate(toDate(date));
+    dropped({ event: { id: e.id, start: toDate(start), end: toDate(end) } });
+  }
+  return true;
+}
+
+// Dragging an edge. Once an event has started, this says when it really began and ended. Before that, it sets when it's wanted.
+async function resized(info) {
+  const to = await shiftOrResize(info), undo = () => render();  // draws it where it still is
+  if (!to) return undo();
+  const { id } = info.event, start = fmt(to.start), end = fmt(to.end);
+  const e = state.entries.find(e => e.id === id);
+  edit(id, e.started && start === e.start ? { end } : { start, end }, undo);
+}
+
+// ---- The preview: while a new event is on the card, the calendar shows the plan as it would be with it.
+
+let preview = null;  // the state the server would answer with, and where the new event is in it
+let asking = null;   // the last question put to the server, so a late answer to an older one is ignored
+
+function unusedName() {  // to ask with, while the new event has none
+  let name = "New event";
+  while ([...state.desiderata, ...state.entries].some(e => e.name === name)) name += "+";
+  return name;
+}
+
+function askPreview() {  // at each render: asks again if the card or the schedule changed
+  const event = draft && { ...draft, name: draft.name || unusedName() }, of = JSON.stringify(event);
+  if (asking?.of === of && asking.was === state) return;
+  clearTimeout(asking?.timer);
+  asking?.stop.abort();
+  asking = null;
+  $("landing").hidden = !draft;
+  if (!draft) { preview = null; return; }
+  const mine = asking = { of, was: state, stop: new AbortController() };
+  $("landing").textContent = "Working out where it goes…";
+  mine.timer = setTimeout(async () => {
+    let answer, refused;
+    try {
+      const r = await fetch("/api/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: null, event }), signal: mine.stop.signal });
+      answer = await r.json();
+      if (!r.ok) refused = typeof answer.detail === "string" ? answer.detail : r.statusText;
+    } catch (e) { refused = e.message; }
+    while (asking === mine && $("card").classList.contains("aside")) await new Promise(done => setTimeout(done, 100));  // don't redraw under a drag
+    if (asking !== mine) return;
+    showPreview(event, refused ? null : answer, refused);
+  }, 200);
+}
+
+function showPreview(event, answer, refused) {
+  const was = preview?.mine?.start;
+  if (answer) answer.mine = comingUp(event.name, answer);
+  preview = answer;
+  const start = preview?.mine?.start;
+  if (start && start !== was) calendar.gotoDate(toDate(column(start)));
+  render();
+  $("landing").textContent = refused || outcome(event);
+  const el = document.querySelector(".fc-event.draft");
+  if (el) {
+    if (start !== was) el.scrollIntoView({ block: "nearest" });
+    const a = el.getBoundingClientRect(), b = $("card").getBoundingClientRect();
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) place();  // only if the card would hide it
+  }
+  keepOnScreen();
+}
+
+// "It's Wednesday, Dec 16 at 4:45pm. Moves swim to 7pm. No room for garden (Sat)."
+function outcome(event) {
+  const now = new Map(state.entries.map(e => [e.id, e])), length = e => toDate(e.end) - toDate(e.start);
+  const had = preview.entries.filter(e => now.get(e.id)?.start && e.happened), list_ = es => list([...new Set(es)]);
+  const cut = had.filter(e => e.start && length(e) < length(now.get(e.id))).map(e => `${e.name} to ${duration(length(e) / 60000)}`);
+  const lost = had.filter(e => !e.start).map(e => `${e.name} (${day(now.get(e.id).start)})`);
+  return [landed(event, preview).trim(), whyLater(event), changes(state, "", preview).replace("Moved", "Moves"), cut.length && `Shortens ${list_(cut)}.`,
+    lost.length && `No room for ${list_(lost)}.`].filter(Boolean).join(" ") || "Nothing else moves.";
+}
+
+// Why it's on a later day than you asked for: "The longest free stretch until then is 1 hour. Let it shrink to fit it in sooner."
+function whyLater(event) {
+  const { mine, entries } = preview, asked = event.when[0] > state.now ? event.when[0] : state.now, date = s => column(s).slice(0, 10);
+  if (event.fixed || !mine?.start || date(mine.start) <= date(asked)) return "";
+  const minutes = (from, to) => (toDate(to) - toDate(from)) / 60000;
+  const busy = entries.filter(e => e.start && e.happened && e.start < mine.start).map(e => [addMin(e.start, -e.before), addMin(e.end, e.after)]).sort();
+  let free = 0, from, at = asked;  // the longest stretch, when it begins, and how far we've looked
+  for (const [start, end] of [...busy, [addMin(mine.start, -event.before)]]) {
+    if (minutes(at, start) > free) [free, from] = [minutes(at, start), at];
+    if (end > at) at = end;
+  }
+  if (!free) return "There's no free time until then.";
+  const travel = event.before + event.after, fits = free - travel;  // how long it could be there
+  if (fits >= event.minutes) return "";  // that's not why
+  // As the planner counts it: a minute shorter costs as much as two minutes later.
+  const sooner = minutes(addMin(from, event.before), mine.start), shrink = fits > 0 && fits < event.min_minutes && 2 * (minutes(mine.start, mine.end) - fits) < sooner;
+  return `The longest free stretch until then is ${words(free)}${travel ? `, and it needs ${words(event.minutes + travel)} with travel` : ""}.`
+    + (shrink ? " Let it shrink to fit it in sooner." : "");
+}
+
+// ---- The priority line
+
+// w: the event on the card, maybe with its slider mid-drag.
+function drawLine(w) {
+  if ($("line").hidden) return;
+  const cur = currentEvent(), on = w ? w.name : (clicked() || cur)?.name;
+  const all = [...state.desiderata.filter(x => x.name !== editing() || !w), ...(w ? [w] : [])];
+  const chip = x => {
+    const b = document.createElement("button");
+    b.className = "chip" + (x.name === on ? " on" : "") + (x.name === cur?.name ? " now" : "");
+    b.textContent = x.name || "New event";
+    b.title = x.fixed ? "Never moves" : `Priority ${x.priority}`;
+    b.style.cssText = `background: ${color(x)}; color: ${ink(color(x))}; --c: ${color(x)}`;
+    b.onclick = () => showNext(x.name);
+    b.disabled = !!draft;  // going there would throw the new event away
+    return b;
+  };
+  $("axis").replaceChildren(...[1, 25, 50, 75, 100].map(p => {
+    const s = Object.assign(document.createElement("span"), { className: "tick", textContent: p === 1 ? "Priority 1" : p });
+    s.style.left = `${p}%`;
+    return s;
+  }));
+  const rows = [];  // the right edge of each row of names; a name that would touch its neighbor goes one row up
+  for (const x of all.filter(x => !x.fixed).sort((a, b) => a.priority - b.priority)) {
+    const b = chip(x), stem = document.createElement("span");
+    b.style.left = stem.style.left = `${x.priority}%`;
+    $("axis").append(stem, b);
+    const { left, right } = b.getBoundingClientRect();
+    let row = rows.findIndex(edge => edge + 6 < left);
+    if (row < 0) row = rows.length;
+    rows[row] = right;
+    b.style.bottom = `${8 + row * 23}px`;
+    stem.className = "stem";
+    stem.style.cssText += `height: ${8 + row * 23}px; background: ${color(x)}`;
+  }
+  tallest = Math.max(tallest, rows.length, 1);
+  $("axis").style.height = `${8 + tallest * 23}px`;
+  const heading = Object.assign(document.createElement("div"), { textContent: "Never moves" });
+  $("nevers").replaceChildren(heading, ...all.filter(x => x.fixed).map(chip));
+}
+window.onWrite = drawLine;  // so the name slides along with the card's slider
+
+let asked = false;  // whether you opened it. It's also there while a new event that can move is on the card.
+let tallest = 0;    // its most rows since it was shown, so the calendar below stays still as a name slides past others
+
+function showLine() {  // returns whether that changed anything
+  const show = asked || !!draft && !draft.fixed && !narrow.matches;
+  if (show !== $("line").hidden) return false;
+  $("line").hidden = !show;
+  tallest = 0;
+  drawLine(current());
+  calendar.updateSize();
+  return true;
+}
+function toggleLine(show = !asked) {
+  asked = show;
+  if (!showLine()) return;
+  place();  // the calendar moved, so what's beside an event follows
+  placeOps();
+}
+// A click anywhere else hides it. (By the path: a clicked name may have been redrawn by now.)
+document.addEventListener("click", ev => {
+  if (!ev.composedPath().some(el => el.matches?.("#line, #bar, #card, #ops, dialog"))) toggleLine(false);
+});
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("line").hidden) toggleLine(false); });
+
+function showNext(name) {  // select its next time, or the one that's on now
+  const e = happening().find(e => e.name === name && e.end > state.now);
+  if (!e) return;
+  calendar.gotoDate(toDate(column(e.start)));
+  select(e.id);
+}
+addEventListener("resize", () => { tallest = 0; if (state) drawLine(current()); });
+
+// ---- The calendar
+
+let calendar = null;
+
+function build() {
+  calendar = new FullCalendar.Calendar($("cal"), {
+    initialView: view(), initialDate: toDate(column(state.now)),
+    firstDay: 1, allDaySlot: false, height: "100%",
+    titleFormat: ({ start, end }) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+      .formatRange(start.marker, end.marker - DAY_START * 60000 - 1),  // the last column runs into the next date; don't name it
+    ...hours, snapDuration: "00:05:00",
+    slotLabelFormat: time, eventTimeFormat: time,
+    customButtons: { now: { text: "Now", hint: "Go to the current event", click: goNow } },
+    headerToolbar: { left: "title", center: "", right: "prev,now,next" },
+    datesSet: () => { drawDays(goNow); requestAnimationFrame(placeOps); },
+    editable: true, eventResizableFromStart: true, longPressDelay: HOLD,
+    eventDidMount: info => { if (info.event.id) info.el.dataset.id = info.event.id; },
+    eventResize: resized,
+    selectable: true, selectMinDistance: 5, select: addAt,
+    eventDrop: dropped, ...stepAside, eventResizeStart: stepAside.eventDragStart, eventResizeStop: stepAside.eventDragStop,
+    eventClick: info => select(info.event.id),
+  });
+  calendar.render();
+  if (narrow.matches) showCurrent();
+}
+function goNow() { select(null); showCurrent(); }
+
+// Bring the current event into view.
+function showCurrent() {
+  const cur = currentEvent();
+  if (!cur) return;
+  const at = column(narrow.matches ? state.now : cur.start);  // one long event can fill a phone: show where in it you are
+  calendar.gotoDate(toDate(at));
+  calendar.scrollToTime({ minutes: DAY_START + Math.max(0, +at.slice(11, 13) * 60 + +at.slice(14, 16) - 120) });
+}
+
+// Where each event is on screen. An event over midnight has two pieces.
+function positions() {
+  const at = new Map();
+  for (const el of document.querySelectorAll(".fc-event[data-id]")) {
+    const key = el.dataset.id + (el.classList.contains("fc-event-start") ? "" : "/rest");
+    at.set(key, { el, box: el.getBoundingClientRect() });
+  }
+  return at;
+}
+
+let shown = "";  // which dates were on screen at the last render
+
+function render(prior) {
+  if (!calendar) build();
+  giveColors();
+  if (prior && (state.simulated ? prior.now !== state.now : prior.simulated)) showCurrent();
+  calendar.setOption("nowIndicator", !state.simulated);  // a moving line only makes sense with a moving clock
+  askPreview();
+  const shifted = showLine();
+  const cur = currentEvent(), before = positions();
+
+  const events = [], planned = new Map(state.entries.map(e => [e.id, e]));
+  for (const e of (preview || state).entries) {
+    if (!e.start) continue;
+    const was = planned.get(e.id), pushed = !!preview && (was?.start !== e.start || was.end !== e.end);
+    if (e !== preview?.mine) events.push({
+      id: e.id, title: e.name, start: toDate(e.start), end: toDate(e.end),
+      backgroundColor: color(e), borderColor: color(e), textColor: ink(color(e)),
+      classNames: [e.started && "past", !e.happened && "missed", (e.pinned || e.fixed) && !e.started && e.happened && "pinned", e.fixed && "always",
+                   e.id === cur?.id && "current", e.id === selected && e.id !== cur?.id && "selected", pushed && "pushed"].filter(Boolean),
+      startEditable: (!e.started || e.id === cur?.id) && !pushed, durationEditable: e.happened && !pushed,
+    });
+    if (e.happened && e.before) events.push({ start: toDate(addMin(e.start, -e.before)), end: toDate(e.start), display: "background", classNames: ["travel"] });
+    if (e.happened && e.after) events.push({ start: toDate(e.end), end: toDate(addMin(e.end, e.after)), display: "background", classNames: ["travel"] });
+  }
+  const lands = !draft?.fixed && preview?.mine?.start ? preview.mine : draft && { start: draft.when[0], end: addMin(draft.when[0], draft.minutes) };
+  if (draft && (draft.fixed || preview?.mine?.start || lands.start > state.now)) {
+    events.push({ title: draft.name || "New event", start: toDate(lands.start), end: toDate(lands.end),
+      backgroundColor: color(draft), borderColor: color(draft), textColor: ink(color(draft)), classNames: ["draft"], startEditable: true, durationEditable: false });
+  }
+  calendar.batchRendering(() => {
+    calendar.getEventSources().forEach(s => s.remove());
+    calendar.removeAllEvents();  // FullCalendar can leave a dragged event behind without its source
+    calendar.addEventSource(events);
+  });
+  showEdges();
+
+  // Slide each event from where it was, if the same dates are on screen.
+  const dates = calendar.view.type + calendar.view.activeStart;
+  if (dates === shown && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    for (const [key, { el, box }] of positions()) {
+      const old = before.get(key)?.box;
+      if (!old || !old.height || !box.height) continue;
+      const dx = old.left - box.left, dy = old.top - box.top;
+      if (Math.abs(dx) + Math.abs(dy) > 1) {
+        el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 450, easing: "ease-in-out" });
+      }
+    }
+  }
+  shown = dates;
+
+  const today = column(cur?.start ?? state.now).slice(0, 10);
+  $("today").textContent = `#days [data-date="${today}"], #days [data-date="${today}"] b, .fc-col-header-cell[data-date="${today}"] { color: var(--now); }
+    .fc-timegrid-col[data-date="${today}"] { background: #fef7f6; }`;
+  renderCommon();
+  renderBar(cur);
+  drawLine(current());
+  fill();
+  if (shifted) place();
+}
+
+function renderBar(cur) {
+  $("follow").hidden = !state.simulated;
+  const next = upNext();
+  $("next").disabled = !next;
+  $("next").title = next ? `Make ${next.name} the current event` : "";
+
+  $("target").innerHTML = cur ? `${about(cur)}<span class="pill">Current</span>` : "";
+  renderOps(cur);
+}
+
+const about = e => {
+  const name = Object.assign(document.createElement("b"), { textContent: e.name }).outerHTML;  // a name can hold any character
+  return `<span class="swatch" style="background: ${color(e)}"></span>${name} <span class="when"><span class="day">${day(e.start)} </span>${hm(e.start)} – ${hm(e.end)}</span>`;
+};
+
+// The box over the clicked event, unless its card is open.
+function renderOps(cur) {
+  const e = clicked(), box = $("ops");
+  box.hidden = !e || !!current();
+  if (box.hidden) return box.replaceChildren();
+  box.innerHTML = `<p>${about(e)}</p><div></div>`;
+  box.title = e.changed ? `Wanted ${day(e.ideal)} ${hm(e.ideal)} for ${e.ideal_minutes} min` : "";
+  const op = (label, className, onclick, title = "") => box.lastChild.append(Object.assign(document.createElement("button"), { textContent: label, className, onclick, title }));
+  const again = "Re-plan it for another time", off = "Don't do it this time, and don't make it up";
+  if (moving === e.id) {
+    box.lastChild.append("Tap a day at the top to move it there, at the same time.");
+    op("Never mind", "", () => { moving = null; renderOps(cur); });
+  } else if (!e.happened) op(e.started ? "It happened after all" : "Put it back", "", () => edit(e.id, { happened: true }));
+  else {
+    if (e.started) op("Didn't happen", e.fixed ? "off" : "later", () => edit(e.id, { happened: false }), e.fixed ? "It never moves, so it isn't made up" : again);
+    else if (!e.fixed) op("Do it later", "later", () => edit(e.id, { happened: false }), again);
+    if (!e.started || !e.fixed) op("Cancel", "off", () => edit(e.id, { cancelled: true }), off);
+    if (narrow.matches && !e.started) op("Move to…", "", () => { moving = e.id; renderOps(cur); }, "Another day, at the same time");
+    if (!e.started) {
+      const pinned = e.pinned || e.fixed;
+      op(pinned ? "Unpin" : "Pin", "", () => edit(e.id, { pinned: !pinned }), pinned ? "Let it move this once, if something needs the time" : "Keep it exactly here this once");
+    }
+    if (e !== cur) op("Make current", "", () => setNow(e.start), "I'm at this one now");
+    if (!e.started) op("Edit", "", openCard, "Its name, time, length, priority and travel");
+  }
+  placeOps();
+}
+
+// Above the event, or below it, so its edges can still be dragged. An event as tall as the calendar has it inside.
+function placeOps() {
+  const box = $("ops"), el = selected && !box.hidden && anchor();
+  if (!el) return;
+  const at = el.getBoundingClientRect(), view = document.querySelector(".fc-scroller-liquid-absolute").getBoundingClientRect();
+  const seen = el.dataset.id === selected && at.bottom > view.top && at.top < view.bottom;  // not scrolled away, or in another week
+  box.style.visibility = seen ? "" : "hidden";
+  const { width, height } = box.getBoundingClientRect(), gap = 6;
+  const above = at.top - height - gap, below = at.bottom + gap;
+  box.style.top = `${above >= view.top ? above : below + height <= view.bottom ? below : Math.max(at.top, view.top) + 24}px`;
+  box.style.left = `${Math.max(8, Math.min(at.left + (at.width - width) / 2, innerWidth - width - 8))}px`;
+}
+document.addEventListener("scroll", placeOps, true);
+addEventListener("resize", placeOps);
+
+run("/api/state");
+setInterval(() => { if (state && !state.simulated && !document.querySelector("dialog[open]")) run("/api/state"); }, 60000);  // keep up with the clock
+</script>
+</body>
+</html>

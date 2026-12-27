@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Desiderata</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="Schedule">
+<script src="fullcalendar.js"></script>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="card.css">
+<style>
+  #legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  #ramp { width: 130px; height: 12px; border-radius: 3px; }
+  #legend .swatch { margin-left: 12px; }
+
+  .fc .fc-bg-event.reach { background: #f59e0b; opacity: .13; }
+  .fc .fc-timegrid-event .fc-event-main { overflow: hidden; }
+
+  /* The part of an event that can be cut when time is short, and the line you drag to change it. */
+  .squeeze { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; border-radius: 0 0 3px 3px;
+             background: repeating-linear-gradient(-45deg, rgba(255,255,255,.55) 0 3px, transparent 3px 7px); }
+  .grip { position: absolute; left: 0; right: 0; height: 9px; margin-top: -5px; z-index: 5; cursor: row-resize; touch-action: none; }
+  .grip::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 2px dashed currentColor; }
+  .grip.unset { opacity: 0; }
+  .fc-event:hover .grip.unset, .fc-event.selected .grip.unset { opacity: .55; }
+
+  /* Wants the same time as another event, so one of them will have to give way. */
+  .fc-event.clash:not(.selected) { outline: 2px solid var(--clash); outline-offset: 0; z-index: 3; }
+  .fc-event.clash.selected { box-shadow: 0 0 0 5px var(--clash); }
+  #clash { background: none; border: 2px solid var(--clash); }
+  :root { --clash: #dc2626; }
+</style>
+<link rel="stylesheet" href="handheld.css">
+</head>
+<body>
+<div id="bar">
+  <nav><a href="index.html">Schedule</a><a class="here" href="desiderata.html">Desiderata</a></nav>
+  <button id="undo" onclick="history_('undo')">Undo</button>
+  <button id="redo" onclick="history_('redo')">Redo</button>
+  <span class="spacer"></span>
+  <div id="legend">Priority 1 <span id="ramp"></span> 100 <span class="swatch" id="never"></span> Never moves <span class="swatch" id="clash"></span> Clash</div>
+</div>
+<div id="status"><span id="message">Your ideal week. Click an event to edit it, or drag over empty space to add one.</span><span id="dropped"></span></div>
+<div id="cal"></div>
+
+<script src="page.js"></script>
+<script src="common.js"></script>
+<script src="card.js"></script>
+<script src="handheld.js"></script>
+<script>
+const MONDAY = "2000-01-03 00:00";  // the week on screen stands for every week
+
+// selected: { name, occ }, the event being edited and which of its occurrences was clicked.
+const all = () => [...state.desiderata.filter(w => !w.once), ...(draft ? [draft] : [])];  // one-offs are on the schedule
+const current = () => selected && (draft || state.desiderata.find(w => w.name === selected.name));
+
+// ---- Color: light to dark blue by priority; gray for what never moves.
+
+const color = w => w.fixed ? FIXED : ramp(w.priority);
+$("ramp").style.background = `linear-gradient(90deg, ${RAMP.join()})`;
+$("never").style.background = FIXED;
+
+// ---- The card (card.js)
+
+function follow(name, event) { if (selected?.name === name) selected = { ...selected, name: event.name }; }
+const anchor = () => [...document.querySelectorAll(".fc-event[data-occ]")].find(e => e.dataset.name === (selected.name ?? "") && +e.dataset.occ === selected.occ);
+
+function select(to) {
+  if (!state) return;
+  if (!to || to.name !== null) draft = null;
+  selected = to;
+  open_ = null;
+  render();
+  place();
+}
+
+// ---- The calendar
+
+let calendar = null;
+
+function build() {
+  calendar = new FullCalendar.Calendar($("cal"), {
+    initialView: view(), initialDate: toDate(MONDAY), headerToolbar: false, dayHeaderFormat: { weekday: "short" },
+    firstDay: 1, allDaySlot: false, height: "100%",
+    ...hours, snapDuration: "00:05:00",
+    slotLabelFormat: time, eventTimeFormat: time,
+    slotEventOverlap: false,  // two wants at the same time sit side by side
+    editable: true, eventResizableFromStart: true, longPressDelay: HOLD,
+    datesSet: () => drawDays(),
+    selectable: true, selectMinDistance: 5, unselectAuto: true,
+    ...stepAside,
+    eventDidMount: addGrip,
+    eventDrop: info => moved(info, false),
+    eventResize: info => moved(info, true),
+    eventClick: info => select({ name: info.event.extendedProps.name, occ: info.event.extendedProps.occ }),
+    select: info => add(info.start, info.end),
+  });
+  calendar.render();
+}
+
+// A drag changes one line of `when`. "weekdays 08:00" is one line, so those move together and only their time changes.
+async function moved(info, resized) {
+  const to = resized ? await shiftOrResize(info) : info.event, undo = resized ? () => render() : info.revert;
+  if (!to) return undo();
+  const { name, slot } = info.event.extendedProps, { start, end } = to;
+  save(name, w => {
+    const [spec, was] = w.when[slot].split(" "), at = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+    const over = (at < "06:00") - (was < "06:00");  // past midnight in the same column is the next day, and back
+    if (!SETS[spec]) w.when[slot] = `${DAYS[(start.getDay() + 6) % 7]} ${at}`;
+    else if (!over || spec === "daily") w.when[slot] = `${spec} ${at}`;
+    else w.when.splice(slot, 1, ...SETS[spec].map(d => `${DAYS[(DAYS.indexOf(d) + over + 7) % 7]} ${at}`));
+    if (resized) setLength(w, Math.round((end - start) / 60000));
+  }, undo);
+}
+
+function add(start, end) {
+  calendar.unselect();
+  drew();
+  const when = `${DAYS[(start.getDay() + 6) % 7]} ${pad(start.getHours())}:${pad(start.getMinutes())}`, minutes = Math.min((end - start) / 60000, 1440);
+  draft = { name: "", when: [when], minutes, min_minutes: minutes, slide: 60, priority: 50, fixed: false, before: 0, after: 0, gap: 0 };
+  select({ name: null, occ: 0 });
+}
+
+// Which occurrences want the same time, travel included, just as the solver counts it: "name|line of when|day" -> the names they clash with.
+// The week wraps around: Sunday night runs into Monday morning.
+const WEEK = 7 * 1440;
+function clashes() {
+  const spans = all().flatMap(w => {
+    const name = w === draft ? null : w.name;
+    return w.when.flatMap(line => {
+      const [spec, at] = line.split(" "), [h, m] = at.split(":");
+      return (SETS[spec] || [spec]).map(day => {
+        const start = DAYS.indexOf(day) * 1440 + +h * 60 + +m;
+        return { key: `${name}|${line}|${day}`, title: w.name || "New event", from: start - w.before, to: start + w.minutes + w.after };
+      });
+    });
+  });
+  const found = {};
+  for (const a of spans) for (const b of spans)
+    if (a !== b && [-WEEK, 0, WEEK].some(k => a.from < b.to + k && b.from + k < a.to)) (found[a.key] ||= new Set()).add(b.title);
+  return found;
+}
+
+// The line across an event at its shortest length. FullCalendar has nothing like it, so it's drawn and dragged here.
+function addGrip(info) {
+  const { name, w } = info.event.extendedProps;
+  if (!w) return;
+  info.el.dataset.name = name ?? "";
+  info.el.dataset.occ = info.event.extendedProps.occ;
+  const { clash } = info.event.extendedProps;
+  if (clash) info.el.title = `Clashes with ${list([...clash])}, counting travel time. The schedule will move, shorten or drop one of them.`;
+  if (w.fixed || w.minutes < 45 || !info.isStart || !info.isEnd) return;
+  const squeeze = document.createElement("div"), grip = document.createElement("div");
+  squeeze.className = "squeeze";
+  const put = m => {
+    squeeze.style.top = `${100 * m / w.minutes}%`;
+    grip.style.top = m < w.minutes ? `${100 * m / w.minutes}%` : "calc(100% - 12px)";
+    grip.className = "grip" + (m < w.minutes ? "" : " unset");
+    grip.title = m < w.minutes ? `Can shrink to ${duration(m)}. Drag to change.` : "Drag up to let it shrink";
+  };
+  put(w.min_minutes);
+  info.el.append(squeeze, grip);
+  for (const kind of ["mousedown", "touchstart"]) grip.addEventListener(kind, ev => ev.stopPropagation());  // not a drag of the event
+  grip.addEventListener("pointerdown", down => {
+    grip.setPointerCapture(down.pointerId);
+    const height = info.el.getBoundingClientRect().height;
+    let m = w.min_minutes;
+    grip.onpointermove = ev => {
+      m = Math.round((w.min_minutes + (ev.clientY - down.clientY) * w.minutes / height) / 5) * 5;
+      m = Math.min(Math.max(m, 5), w.minutes);
+      put(m);
+      message(m < w.minutes ? `${name || "New event"} can shrink to ${duration(m)}` : `${name || "New event"} can't shrink`);
+    };
+    grip.onpointerup = grip.onpointercancel = ev => {
+      grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+      if (ev.type === "pointerup" && m !== w.min_minutes) save(name, x => { x.min_minutes = m; });
+      else put(w.min_minutes);
+    };
+  });
+}
+
+function render() {
+  if (!calendar) build();
+  if (selected && !current()) selected = null;
+  const first = addMin(MONDAY, DAY_START), last = addMin(first, WEEK), clashing = clashes(), events = [], back = (start, end, kind) => events.push({ start: toDate(start), end: toDate(end), display: "background", classNames: [kind] });
+  for (const w of all()) {
+    const name = w === draft ? null : w.name, mine = w === current();
+    let occ = 0;
+    w.when.forEach((line, slot) => {
+      const [spec, at] = line.split(" "), days = SETS[spec] || [spec];
+      for (let d = -1; d < 8; d++) {  // the Sunday before can run into Monday, and early next Monday is in Sunday's column
+        if (!days.includes(DAYS[(d + 7) % 7])) continue;
+        const start = addMin(MONDAY.slice(0, 11) + at, d * 1440), end = addMin(start, w.minutes);
+        if (addMin(end, w.after) <= first || addMin(start, -w.before) >= last) continue;  // not on screen
+        const clash = clashing[`${name}|${line}|${DAYS[(d + 7) % 7]}`];
+        events.push({
+          title: w.name || "New event", start: toDate(start), end: toDate(end), extendedProps: { name, slot, occ, w, clash },
+          ...(days.length > 1 && { groupId: `${name}|${slot}` }),  // drag together; even an undefined groupId is a group
+          backgroundColor: color(w), borderColor: color(w), textColor: ink(color(w)),
+          classNames: [w === draft && "draft", mine && "selected", clash && "clash"].filter(Boolean),
+        });
+        if (w.before) back(addMin(start, -w.before), start, "travel");
+        if (w.after) back(end, addMin(end, w.after), "travel");
+        if (mine && !w.fixed && w.slide && occ === selected.occ) back(addMin(start, -w.slide), addMin(end, w.slide), "reach");
+        occ++;
+      }
+    });
+  }
+  calendar.batchRendering(() => {
+    calendar.getEventSources().forEach(s => s.remove());
+    calendar.removeAllEvents();  // FullCalendar can leave a dragged event behind without its source
+    calendar.addEventSource(events);
+  });
+  showEdges();
+  renderCommon();
+  fill();
+}
+
+if (matchMedia("(pointer: coarse)").matches) message("Your ideal week. Tap an event to edit it, or hold empty space and drag to add one.");
+run("/api/state");
+</script>
+</body>
+</html>

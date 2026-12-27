@@ -1,0 +1,62 @@
+# An invented week, to look around with. See README.md for what each field means.
+
+[[event]]
+name = "sleep"
+when = ["daily 23:00"]
+minutes = "8h"
+fixed = true
+
+[[event]]
+name = "work"
+when = ["weekdays 08:30"]
+minutes = "8h30m"
+before = "30m"
+fixed = true
+
+[[event]]
+name = "choir"
+when = ["Tue 19:30"]
+minutes = "1h30m"
+before = "15m"
+after = "15m"
+fixed = true
+
+[[event]]
+name = "phone a friend"
+when = ["Mon 20:00", "Thu 19:00"]
+minutes = "1h"
+slide = "1h"
+priority = 80
+
+[[event]]
+name = "swim"
+when = ["Mon 17:45", "Wed 17:45", "Fri 17:45"]
+minutes = "1h30m"
+min_minutes = "1h"
+slide = "6d"
+before = "15m"
+after = "30m"
+gap = "20h"
+priority = 60
+
+[[event]]
+name = "piano"
+when = ["Wed 20:00", "Sun 10:00"]
+minutes = "1h"
+slide = "3d"
+gap = "20h"
+priority = 30
+
+[[event]]
+name = "garden"
+when = ["Sat 13:00"]
+minutes = "3h"
+slide = "1d"
+priority = 20
+
+[[event]]
+name = "reading"
+when = ["daily 22:15"]
+minutes = "30m"
+slide = "1h"
+priority = 10
