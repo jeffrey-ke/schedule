@@ -1,11 +1,11 @@
-const VERSION = "ZUaDzKOhK6kEJmCNwvbbLriGi+LGfbbgGLLW8LbteCQ=", FILES = {
+const VERSION = "JuyZ6q/skGZHRkjdBci9d10tcBK9jHyjJFrd3lVuSJU=", FILES = {
  "common.js": "sha256-8JfNDwt7QSRKA4QMr1a0MooheHKysRUiRvBlUJ2Opps=",
  "common.css": "sha256-H04gqI8I4p2buX0j1YRYJZTnUujYsVDABJgEO48+o98=",
  "card.js": "sha256-QUs0V7XPE6FgvCm6XhZm5NBH9cdjv/qc5rENfQokB2k=",
  "card.css": "sha256-zVv+vDDvUB44b6EpN7PAfS1HFLh0MXNlUrwi1v2EoM8=",
  "handheld.js": "sha256-aljgE0IqwFtZLARbhVHvfvQYgtxLK329UJfuimitlCM=",
  "handheld.css": "sha256-cwOK5LFzg0Ze60f5TvdHLuwAFBbAriIX7NEL0TCmOEI=",
- "page.js": "sha256-BYmZdl6yYBpZhktfIR6hglHuSH86XxiWDVGmI7t/K2U=",
+ "page.js": "sha256-zQ2P4dQtkthg4KIJuCqpFt2OChgOSZQDcom5/aIODy8=",
  "example.toml": "sha256-QIlZz0ByM862c6YuSaPOCNdUhYuoEqB/6tAagOzypX8=",
  "manifest.json": "sha256-KS+bnY7aURMCmex4IIljidejaLC2kh0LQ2eZlhtLWYQ=",
  "icon-180.png": "sha256-mGjzfu/gB8S/MaWiFb0EGhOGafMKsO/an7k03De9zM8=",

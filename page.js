@@ -32,15 +32,25 @@ const phone = (() => {
 
   function choose() {  // -> [File, ...]
     return new Promise(done => {
-      const input = Object.assign(document.createElement("input"), { type: "file", multiple: true });
-      input.onchange = () => done([...input.files]);
+      const input = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true });
+      input.onchange = () => { input.remove(); done([...input.files]); };
+      input.oncancel = () => input.remove();
+      (document.querySelector("dialog[open]") ?? document.body).append(input);  // an iPhone can forget one that isn't on the page
       input.click();
     });
   }
 
   // Through the page's own run(), so it's drawn like any other change. Returns what's wrong, if anything is.
   async function open(files, say) {
-    const texts = await Promise.all(files.map(f => f.text()));
+    const texts = [];
+    for (const f of files) {
+      try { texts.push(await f.text()); } catch (e) {
+        const why = `${f.name} couldn't be read (${e.message}). Open it once in the Files app, so it's on this device, then try again.`;
+        message(why, true);
+        return why;
+      }
+    }
+    while (busy) await idle;  // coming back from choosing them can refresh the page
     let refused = "";
     await run("/api/open", { files: texts }, { select: null, say: () => say, accept: () => { refused = null; } });
     if (refused === null) {
@@ -69,16 +79,20 @@ const phone = (() => {
     document.body.insertAdjacentHTML("beforeend", `<dialog id="welcome"><style>#status { visibility: hidden; }</style>
       <h2>No schedule here yet</h2>
       <p>It will be kept on this device only. Open your desiderata.toml, and live.toml if you have one, or look around with an invented week.</p>
-      <p class="error" role="alert"></p>
+      <p role="alert"></p>
       <button>Open my files</button> <button>Try an example week</button></dialog>`);
-    const dialog = document.getElementById("welcome"), [mine, example] = dialog.querySelectorAll("button");
-    const use = async files => {
-      const wrong = await open(files, "");
-      dialog.querySelector(".error").textContent = wrong;
+    const dialog = document.getElementById("welcome"), buttons = dialog.querySelectorAll("button"), [mine, example] = buttons;
+    const use = async (doing, files) => {  // always says what's going on: this covers the usual place for it
+      const say = text => { dialog.querySelector("[role=alert]").textContent = text; };
+      say(doing);
+      for (const b of buttons) b.disabled = true;
+      const wrong = await files().then(chosen => open(chosen, "")).catch(e => `That didn't work: ${e.message}`);
+      for (const b of buttons) b.disabled = false;
+      say(wrong);
       if (!wrong) dialog.remove();
     };
-    mine.onclick = async () => use(await choose());
-    example.onclick = async () => use([new File([await (await network("example.toml")).blob()], "example.toml")]);
+    mine.onclick = async () => { const files = await choose(); use("Opening your files…", async () => files); };
+    example.onclick = () => use("Planning an example week…", async () => [new File([await (await network("example.toml")).blob()], "example.toml")]);
     dialog.oncancel = e => e.preventDefault();  // there's nothing behind it
     dialog.showModal();
   }
