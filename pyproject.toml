@@ -1,0 +1,24 @@
+[project]
+name = "schedule"
+version = "0.1.0"
+description = "Re-plan the rest of the week after something runs long or is missed"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.168.3",
+    "ortools>=9.10",
+    "tomlkit>=0.15.3",
+    "uvicorn>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "playwright>=1.66.1",
+    "pytest>=8",
+    "pytest-xdist>=3.9.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-n 4 --dist loadfile"  # four files at a time

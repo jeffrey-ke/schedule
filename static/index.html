@@ -4,13 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Schedule</title>
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
-<meta name="apple-mobile-web-app-title" content="Schedule">
-<script src="fullcalendar.js"></script>
-<link rel="stylesheet" href="common.css">
-<link rel="stylesheet" href="card.css">
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/card.css">
 <style>
   #target { display: flex; align-items: center; gap: 8px; margin-right: 6px; white-space: nowrap; }
   #target b { font-size: 16px; }
@@ -57,7 +54,7 @@
   #nevers div { width: 100%; color: var(--muted); font-size: 11px; }
 </style>
 <style id="today"></style>
-<link rel="stylesheet" href="handheld.css">
+<link rel="stylesheet" href="/static/handheld.css">
 </head>
 <body>
 <div id="bar">
@@ -68,7 +65,7 @@
   <button id="add" aria-label="Add event" title="Add something that happens once" onclick="addSoon()">+</button>
   <button aria-label="More" title="More" popovertarget="menu">⋯</button>
   <div id="menu" popover onclick="this.hidePopover()">
-    <a href="desiderata.html">Desiderata</a>
+    <a href="/desiderata">Desiderata</a>
     <button id="redo" onclick="history_('redo')">Redo</button>
     <button title="Show or hide every event on a line by priority" onclick="toggleLine()">Priorities</button>
     <button id="follow" title="Let your computer's clock decide the current event" onclick="setNow(null)">Follow the clock</button>
@@ -79,10 +76,9 @@
 <div id="line" hidden><div id="axis"></div><div id="nevers"></div></div>
 <div id="cal"></div>
 
-<script src="page.js"></script>
-<script src="common.js"></script>
-<script src="card.js"></script>
-<script src="handheld.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/card.js"></script>
+<script src="/static/handheld.js"></script>
 <script>
 // selected: the clicked event's id
 const clicked = () => state.entries.find(e => e.id === selected && e.start);

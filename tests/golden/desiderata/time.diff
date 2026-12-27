@@ -1,0 +1,9 @@
+--- before
++++ after
+@@ -32,5 +32,5 @@
+ [[event]]
+ name = "call"
+-when = ["Wed 18:00"]
++when = ["Wed 18:30"]
+ minutes = 60
+ priority = 80

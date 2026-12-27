@@ -1,0 +1,50 @@
+sleep
+Every day at 10pm, for 9 hours.
+It never moves.
+
+work
+Every weekday at 8am, for 8h 30m.
+It never moves.
+Travel takes 30 min before and no time after.
+
+judo
+Every Monday, Tuesday and Friday at 5:15pm, for 1h 30m.
+It can move up to 6 days either way, and can shrink to 1 hour.
+Sessions start at least 20 hours apart.
+Travel takes 15 min before and 30 min after.
+Priority 60, below call, level with brunch and above errand.
+
+call
+Every Wednesday at 6pm and Saturday at 5:05pm, for 1 hour.
+It can move up to 1 hour either way, but can't shrink.
+Priority 80, above brunch.
+
+brunch
+Every Saturday and Sunday at 10am, for 2 hours.
+It can move up to 1h 30m either way, but can't shrink.
+Priority 60, below call, level with judo and above errand.
+
+walk
+Every Thursday at 7pm, for 45 min.
+It can be skipped, but not moved or shortened.
+Priority 1, below stretch.
+
+stretch
+Every Mon, Tue, Wed and Thu at 8pm, for 20 min.
+It can be skipped, but not moved. It can shrink to 10 min.
+Priority 5, below laundry and above walk.
+
+dentist
+Once, exactly on Thursday, Dec 17 at 5pm, for 30 min.
+It never moves.
+Travel takes no time before and 15 min after.
+
+errand
+Once, as near as possible to Saturday, Dec 19 at 1pm, for 2 hours.
+It can move up to 3 days either way, and can shrink to 1 hour.
+Priority 50, below judo and above laundry.
+
+laundry
+Once, as soon as possible, for 1 hour.
+It can wait up to 7 days, but can't shrink.
+Priority 40, below errand and above stretch.

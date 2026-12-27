@@ -1,0 +1,11 @@
+--- before
++++ after
+@@ -37,2 +37,8 @@
+ 
+ # The end.
++
++[[event]]
++name = "dentist"
++when = ["2026-12-15 14:00"]
++minutes = "1h"
++fixed = true

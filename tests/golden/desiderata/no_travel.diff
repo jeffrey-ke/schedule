@@ -1,0 +1,8 @@
+--- before
++++ after
+@@ -14,5 +14,4 @@
+ minutes = "8h30m"
+ fixed = true
+-before = "30m"  # the bus
+ 
+ 
