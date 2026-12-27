@@ -1,0 +1,38 @@
+# My week. This comment, and everything else you don't edit, stays as I wrote it.
+#
+#   slide = how far it may move
+
+[[event]]
+name = "sleep"
+when = ["daily 22:00"]
+minutes = "9h"         # never less
+fixed = true
+
+[[event]]
+name = 'work'
+when = [ "weekdays 08:00" ]
+minutes = "8h30m"
+fixed = true
+before = "30m"  # the bus
+
+
+[[event]]
+# Mondays are quiet
+name = "judo"
+when = [
+  "Mon 16:45",
+  "Fri 16:45",
+]
+minutes     = "1h30m"
+min_minutes = "1h"
+slide       = "6d"
+gap         = "20h"
+priority    = 60  # keep under call
+
+[[event]]
+name = "call"
+when = ["Wed 18:00"]
+minutes = 60
+priority = 80
+
+# The end.

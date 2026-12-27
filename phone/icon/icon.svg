@@ -1,0 +1,15 @@
+<!-- The three PNGs are this at 180, 192 and 512 pixels: open it in a browser that wide and take a picture. iPhones round the corners themselves. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
+  <rect width="180" height="180" fill="#fff"/>
+  <rect width="180" height="44" fill="#1d1f24"/>
+  <circle cx="60" cy="22" r="7" fill="#fff"/>
+  <circle cx="120" cy="22" r="7" fill="#fff"/>
+  <g>
+    <rect x="22" y="60" width="40" height="66" rx="7" fill="#a6c6f9"/>
+    <rect x="22" y="132" width="40" height="28" rx="7" fill="#f3afb8"/>
+    <rect x="70" y="60" width="40" height="30" rx="7" fill="#d2a979"/>
+    <rect x="70" y="96" width="40" height="64" rx="7" fill="#a6c6f9"/>
+    <rect x="118" y="60" width="40" height="46" rx="7" fill="#9dbb97"/>
+    <rect x="118" y="112" width="40" height="48" rx="7" fill="#d6d2fd"/>
+  </g>
+</svg>

@@ -1,0 +1,20 @@
+--- before
++++ after
+@@ -18,17 +18,4 @@
+ 
+ [[event]]
+-# Mondays are quiet
+-name = "judo"
+-when = [
+-  "Mon 16:45",
+-  "Fri 16:45",
+-]
+-minutes     = "1h30m"
+-min_minutes = "1h"
+-slide       = "6d"
+-gap         = "20h"
+-priority    = 60  # keep under call
+-
+-[[event]]
+ name = "call"
+ when = ["Wed 18:00"]

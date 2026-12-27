@@ -1,0 +1,9 @@
+--- before
++++ after
+@@ -33,5 +33,5 @@
+ name = "call"
+ when = ["Wed 18:00"]
+-minutes = 60
++minutes = "1h30m"
+ priority = 80
+ 

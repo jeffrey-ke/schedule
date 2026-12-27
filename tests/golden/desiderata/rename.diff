@@ -1,0 +1,9 @@
+--- before
++++ after
+@@ -19,5 +19,5 @@
+ [[event]]
+ # Mondays are quiet
+-name = "judo"
++name = "climbing"
+ when = [
+   "Mon 16:45",

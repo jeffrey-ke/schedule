@@ -1,0 +1,6 @@
+#!/bin/sh
+# No commit with failing tests. Turn it on once per clone: git config core.hooksPath .githooks
+# The tests see the files as they are on disk, not only what's staged.
+# They use git too, in folders of their own. In a worktree git tells a hook which repository it's for, and they'd change that one instead.
+unset $(git rev-parse --local-env-vars)
+exec uv run pytest -q

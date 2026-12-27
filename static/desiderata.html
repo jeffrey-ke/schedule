@@ -4,13 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Desiderata</title>
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
-<meta name="apple-mobile-web-app-title" content="Schedule">
-<script src="fullcalendar.js"></script>
-<link rel="stylesheet" href="common.css">
-<link rel="stylesheet" href="card.css">
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/card.css">
 <style>
   #legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
   #ramp { width: 130px; height: 12px; border-radius: 3px; }
@@ -33,11 +30,11 @@
   #clash { background: none; border: 2px solid var(--clash); }
   :root { --clash: #dc2626; }
 </style>
-<link rel="stylesheet" href="handheld.css">
+<link rel="stylesheet" href="/static/handheld.css">
 </head>
 <body>
 <div id="bar">
-  <nav><a href="index.html">Schedule</a><a class="here" href="desiderata.html">Desiderata</a></nav>
+  <nav><a href="/">Schedule</a><a class="here" href="/desiderata">Desiderata</a></nav>
   <button id="undo" onclick="history_('undo')">Undo</button>
   <button id="redo" onclick="history_('redo')">Redo</button>
   <span class="spacer"></span>
@@ -46,10 +43,9 @@
 <div id="status"><span id="message">Your ideal week. Click an event to edit it, or drag over empty space to add one.</span><span id="dropped"></span></div>
 <div id="cal"></div>
 
-<script src="page.js"></script>
-<script src="common.js"></script>
-<script src="card.js"></script>
-<script src="handheld.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/card.js"></script>
+<script src="/static/handheld.js"></script>
 <script>
 const MONDAY = "2000-01-03 00:00";  // the week on screen stands for every week
 

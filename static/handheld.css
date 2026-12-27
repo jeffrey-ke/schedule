@@ -3,6 +3,7 @@
 body { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 
 @media (pointer: coarse) {
+  html { overscroll-behavior-x: none; }  /* a sideways swipe is ours: some browsers would also go back a page */
   body { cursor: pointer; touch-action: manipulation; }  /* the pointer: without it iPhones don't report taps on empty space */
   #cal, #days, #bar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   /* The edges of the event you tapped. Apart, so on a short event both can be grabbed, and so can what's between. */

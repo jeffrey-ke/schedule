@@ -1,0 +1,14 @@
+--- before
++++ after
+@@ -37,2 +37,11 @@
+ 
+ # The end.
++
++[[event]]
++name = "piano"
++when = ["Thu 17:00", "Sun 11:00"]
++minutes = "45m"
++priority = 40
++min_minutes = "30m"
++slide = "1h"
++after = "15m"

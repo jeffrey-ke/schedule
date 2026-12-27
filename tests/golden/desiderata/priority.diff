@@ -1,0 +1,9 @@
+--- before
++++ after
+@@ -28,5 +28,5 @@
+ slide       = "6d"
+ gap         = "20h"
+-priority    = 60  # keep under call
++priority    = 65  # keep under call
+ 
+ [[event]]

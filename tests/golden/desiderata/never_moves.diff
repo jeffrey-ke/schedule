@@ -1,0 +1,12 @@
+--- before
++++ after
+@@ -25,8 +25,5 @@
+ ]
+ minutes     = "1h30m"
+-min_minutes = "1h"
+-slide       = "6d"
+-gap         = "20h"
+-priority    = 60  # keep under call
++fixed = true
+ 
+ [[event]]

@@ -1,0 +1,105 @@
+# desiderata.toml: the week I want. Edit rarely.
+#
+# when      "Day HH:MM" ideal starts; Day is Mon..Sun, daily, weekdays or weekend
+# minutes   ideal length                min_minutes  shortest acceptable (default: minutes)
+# slide     how far start may move      priority     how much moving/shrinking/dropping it hurts
+# fixed     never moves (same as slide 0, no shrink, never dropped)
+# before/after  blocked time around it (travel)    gap  min time between starts of the same event
+
+[[event]]
+name = "sleep"
+when = ["daily 22:00"]
+minutes = "9h"
+fixed = true
+
+[[event]]
+name = "work"
+when = ["weekdays 08:00"]
+minutes = "8h30m"
+before = "30m"
+fixed = true
+
+[[event]]
+name = "chess"
+when = ["Tue 20:00"]
+minutes = "1h"
+fixed = true
+
+[[event]]
+name = "group"
+when = ["Thu 18:00"]
+minutes = "3h30m"
+fixed = true
+
+[[event]]
+name = "coach"
+when = ["Sat 15:00"]
+minutes = "1h"
+fixed = true
+
+[[event]]
+name = "theatre"
+when = ["Sat 18:00"]
+minutes = "3h30m"
+fixed = true
+
+[[event]]
+name = "crosswords"
+when = ["Sun 18:30"]
+minutes = "2h"
+fixed = true
+
+[[event]]
+name = "call"
+when = ["Mon 19:00", "Wed 18:00", "Sat 17:00"]
+minutes = "1h"
+slide = "1h"
+priority = 80
+
+[[event]]
+name = "supper"
+when = ["Wed 19:00", "Fri 19:00"]
+minutes = "1h30m"
+slide = "15m"
+after = "30m"
+priority = 70
+
+[[event]]
+name = "judo"
+when = ["Mon 16:45", "Tue 16:45", "Fri 16:45"]
+minutes = "1h30m"
+min_minutes = "1h"
+slide = "6d"
+before = "15m"
+after = "30m"
+gap = "20h"
+priority = 60
+
+[[event]]
+name = "tutor"
+when = ["Tue 19:00"]
+minutes = "45m"
+slide = "6d"
+priority = 50
+
+[[event]]
+name = "yoga"
+when = ["Wed 16:45", "Sun 10:00"]
+minutes = "1h"
+slide = "3d"
+gap = "20h"
+priority = 30
+
+[[event]]
+name = "tidying"
+when = ["Sat 09:00"]
+minutes = "3h"
+slide = "1d"
+priority = 20
+
+[[event]]
+name = "meditation"
+when = ["daily 21:40"]
+minutes = "20m"
+slide = "1h"
+priority = 10

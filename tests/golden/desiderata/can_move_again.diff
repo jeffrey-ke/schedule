@@ -1,0 +1,11 @@
+--- before
++++ after
+@@ -13,6 +13,7 @@
+ when = [ "weekdays 08:00" ]
+ minutes = "8h30m"
+-fixed = true
+ before = "30m"  # the bus
++slide = "1h"
++priority = 50
+ 
+ 
