@@ -182,7 +182,8 @@ def test_an_event_can_come_after_another_from_the_card(app):  # noqa: F811
     app.open()
     app.page.get_by_role("button", name="Add event").tap()
     app.page.fill("#name", "folding")
-    assert_easy_to_tap(app, "#onceAfter")
+    app.page.locator("#picker").evaluate("e => e.scrollIntoView({ block: 'nearest' })")  # the smallest iPhones have no room for it at first
+    assert_easy_to_tap(app, "#onceAfter, #oncePicker button")
     app.page.get_by_label("After", exact=True).select_option(f"judo@{MON}")
     app.landing()
     assert_easy_to_tap(app, "#addIt")
