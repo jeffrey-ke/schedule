@@ -1,5 +1,8 @@
 """What tests/explain.py makes of a report: enough to see at once what moved, when and why."""
+import json
 import re
+import subprocess
+import sys
 
 import conftest
 import explain
@@ -40,9 +43,13 @@ def lived(steps, desiderata=WEEK, since=f"{SUN} 00:00"):
     return state, record
 
 
+def report(state, record):
+    return {"wrong": "it moved", "at": f"{SUN} 12:00", "version": "abc1234", "errors": [], "screen": {"text": "Schedule"},
+            "steps": record, **{k: state[k] for k in ("desiderata", "live")}}
+
+
 def said(state, record):
-    text = "\n".join(explain.explain({"wrong": "it moved", "at": f"{SUN} 12:00", "version": "abc1234", "errors": [], "screen": {"text": "Schedule"},
-                                      "steps": record, **{k: state[k] for k in ("desiderata", "live")}}))
+    text = "\n".join(explain.explain(report(state, record)))
     return {part.split("  ")[0]: part for part in text.split("\n\n")}
 
 
@@ -84,3 +91,11 @@ def test_what_undo_still_knows_can_be_read_the_same_way():
     steps = said(state, conftest.phone("earlier", state=state))
     assert f"MOVED judo@{SUN}: {SUN} 10:00–11:30 -> {SUN} 12:00–13:30" in steps[f"{SUN} 09:20"]
     assert f"add puzzle\n    new: puzzle@{SUN}" in steps[f"{SUN} 09:25"] and "isn't in the record" not in str(steps)
+
+
+def test_it_runs_the_way_the_readme_says(tmp_path):
+    state, record = lived([(f"{SUN} 09:30", "/api/edit", {"id": f"sleep@{SUN}", "end": f"{SUN} 10:30"})])
+    (tmp_path / "report.txt").write_text(json.dumps(report(state, record)))
+    ran = subprocess.run([sys.executable, "tests/explain.py", tmp_path / "report.txt"], cwd=conftest.ROOT, capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stderr
+    assert f"MOVED judo@{SUN}" in ran.stdout
