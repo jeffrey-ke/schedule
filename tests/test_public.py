@@ -16,7 +16,7 @@ def git(folder, *args, **options):
 def files():
     """Everything git has or is about to get, as text."""
     names = git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard").stdout.splitlines()
-    return {n: (ROOT / n).read_text() for n in names if (ROOT / n).is_file() and not n.endswith((".png", ".min.js", "lock", "-lock.json"))}
+    return {n: (ROOT / n).read_text() for n in names if (ROOT / n).is_file() and not n.endswith((".png", ".shortcut", ".min.js", "lock", "-lock.json"))}
 
 
 # ---- Nothing of the owner's
