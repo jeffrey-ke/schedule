@@ -5,7 +5,7 @@
   "description": "The planner and its operations in JavaScript, so the page can run without a server",
   "dependencies": {
     "cpsat-js": "1.6.0",
-    "fullcalendar": "6.1.15",
+    "fullcalendar": "6.1.22",
     "idb-keyval": "6.3.0",
     "toml-eslint-parser": "1.0.3"
   },

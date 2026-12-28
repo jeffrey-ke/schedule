@@ -85,6 +85,8 @@ Reading, every minute      run("/api/state") -> extend (only when a day comes wi
 - Each column runs from 6am to 6am. Use `column()` when turning a time into the date it's drawn under.
 - FullCalendar is told to measure drags from the pointer through its internals (`common.js`), and how fingers hold and grab edges (`handheld.js`); check
   those when upgrading it.
+- FullCalendar moves the red line itself, by its own timer. A sleeping phone stops that, so it has to look at the clock again when you come back:
+  6.1.15 didn't, and the line stayed hours behind the rest of the page.
 - On a narrow screen a new event doesn't open the priority line by itself: with the card there'd be no calendar left to see.
 
 ## Where it's fragile
