@@ -12,6 +12,8 @@ const from = (folder, name, as = name) => fs.copyFileSync(path.join(folder, name
 fs.mkdirSync(out, { recursive: true });
 for (const name of ["common.js", "common.css", "card.js", "card.css", "handheld.js", "handheld.css"]) from(pages, name);
 from(here, "page.js");
+from(here, "calendar.js");
+from(here, "Send-Schedule.shortcut");
 from(here, "example.toml");
 from(here, "manifest.json");
 for (const size of [180, 192, 512]) from(path.join(here, "icon"), `icon-${size}.png`);

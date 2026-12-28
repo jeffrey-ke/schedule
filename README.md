@@ -154,6 +154,10 @@ node phone/build.mjs                  # puts it all in phone/dist, a folder any 
   one and why.
 - **Save a copy** (in ⋯) saves both files elsewhere, such as in Files. Deleting the page's data deletes the schedule, so keep a copy.
 - **Open a copy** replaces what's there with files you saved; undo brings it back. Rules alone are planned from now.
+- **Send to Calendar** (in ⋯) puts what's planned from today on in the iPhone's Calendar app, so its widget and StandBy can show it. It says how to set it
+  up the first time: a Shortcut does the work, as a web page can't. Sending again replaces what was sent for today and later; earlier days stay as a
+  record, and events you put in the calendar yourself are never touched. It doesn't follow by itself: send again after changes. Nothing comes back
+  the other way.
 - **Report a problem** (in ⋯) is for when something moved that shouldn't have, or looks wrong. Say what you expected, then share or copy the file it makes
   and give it to Claude in a chat. It has your schedule and your last 100 changes in it, so never put it in a GitHub issue: those are public. The phone keeps
   that record by itself, sends it nowhere, and nothing is made until you ask.

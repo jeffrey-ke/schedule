@@ -66,3 +66,6 @@ Tests first, at phone size with touch, in Chrome and WebKit. The Mac's layout an
 1. Use it for a week, and save copies now and then.
 2. If alerts or a widget are missed, wrap the same page as an iPhone app, reinstalled weekly. Check the solver's speed inside it first.
 3. If not, stop here.
+
+Tried before that, as it needs no app: **Send to Calendar** (2026-12-27), so that Apple's own Calendar widget shows the schedule, in StandBy too. What an
+app would add: it could follow each change by itself, and have a widget of its own.

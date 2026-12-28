@@ -1,5 +1,5 @@
 // Loaded before the pages' own scripts. There's no server on the phone: whatever they fetch from /api is answered by worker.js.
-// It also adds what only the phone needs: starting out, copies of the files, and reporting a problem.
+// It also adds what only the phone needs: starting out, copies of the files, sending it to the Calendar, and reporting a problem.
 
 const phone = (() => {
   const worker = new Worker("worker.js", { type: "module" }), waiting = new Map();
@@ -88,6 +88,12 @@ const phone = (() => {
     }
   }
 
+  async function toCalendar() {
+    const { status, body } = await ask("/api/state");
+    if (status !== 200) return message(body.detail, true);
+    (await import("./calendar.js")).send(body);
+  }
+
   function welcome() {
     if (document.getElementById("welcome")) return;
     document.body.insertAdjacentHTML("beforeend", `<dialog id="welcome"><style>#status { visibility: hidden; }</style>
@@ -114,6 +120,7 @@ const phone = (() => {
   document.addEventListener("DOMContentLoaded", () => {
     const add = (label, title, onclick, className = "") =>
       document.getElementById("menu")?.append(Object.assign(document.createElement("button"), { textContent: label, title, onclick, className }));
+    add("Send to Calendar", "Put what's planned in the iPhone's Calendar, for its widget and StandBy", toCalendar);
     add("Save a copy", "Save both files somewhere else: deleting this from your phone deletes the schedule", save);
     add("Open a copy", "Replace what's here with files you saved (you can undo this)", async () => open(await choose(), "Opened your copy."));
     add("Report a problem", "Make a file of what happened lately, for whoever looks into it",

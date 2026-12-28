@@ -11,13 +11,14 @@ import shutil
 import subprocess
 import threading
 import tomllib
+import urllib.parse
 
 import conftest
 import explain
 import test_browser
 from solve import clock
 from test_browser import *  # noqa: F403  the tests themselves
-from test_browser import DAYS, MON, WEEK, App, expect, pytest, sync_api
+from test_browser import DAYS, MON, TUE, WEEK, App, expect, pytest, sync_api
 
 GATE = """() => { const answer = window.fetch;  // the tests hold and watch requests: let each pass by the file server first
   window.fetch = async (path, options) => { if (String(path).startsWith('/api/')) await phone.network(path, options); return answer(path, options); } }"""
@@ -129,13 +130,13 @@ class PhoneApp(App):
         self.page.evaluate(GATE)
 
 
-# ---- The two that differ: the menu has two more things in it, and the other page has another address
+# ---- The two that differ: the menu has more things in it, and the other page has another address
 
 def test_the_page_stays_quiet_until_you_ask(app):
     page = app.open()
     assert app.buttons("#bar") == ["Undo", "+", "⋯"]
     page.get_by_role("button", name="More", exact=True).click()
-    assert app.buttons("#menu") == ["Redo", "Priorities", "Start over", "Save a copy", "Open a copy", "Report a problem"]
+    assert app.buttons("#menu") == ["Redo", "Priorities", "Start over", "Send to Calendar", "Save a copy", "Open a copy", "Report a problem"]
 
 
 def pin(app):
@@ -363,6 +364,56 @@ def test_a_phone_sized_screen_can_open_it(app):
     app.first()
     box = app.page.get_by_role("dialog").bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+# ---- The iPhone's Calendar
+
+def sent(app):
+    """Send to Calendar -> what its link hands to the Shortcut: the days it's about, and [start, end, name] of each event."""
+    app.pick("Send to Calendar")
+    link = urllib.parse.urlsplit(app.page.get_by_role("link", name="Send", exact=True).get_attribute("href"))
+    assert (link.scheme, link.netloc) == ("shortcuts", "run-shortcut")
+    asked = dict(urllib.parse.parse_qsl(link.query, strict_parsing=True))
+    assert asked["name"] == "Send-Schedule" and asked["input"] == "text" and "+" not in link.query  # Shortcuts takes a + as it is
+    days, *events = [line.split("@") for line in asked["text"].split("\n")]
+    app.page.get_by_role("dialog").get_by_role("button", name="Close").click()
+    return days, events
+
+
+def test_what_goes_to_the_calendar_is_what_happens_from_today_on(app):
+    app.open(now=f"{TUE} 08:00")
+    entries = [e for e in app.state()["entries"] if e.get("start") and e["happened"]]
+    assert any(e["start"] < TUE for e in entries)
+    days, events = sent(app)
+    assert days == [f"{TUE} 00:00", "2027-12-15 00:00"]
+    assert events == sorted([e["start"], e["end"], e["name"]] for e in entries if e["start"] >= TUE)
+    assert len({start[:10] for start, _, _ in events}) >= 14
+
+
+def test_what_doesnt_happen_isnt_sent(app):
+    app.open(now=f"{MON} 08:00")
+    before = sent(app)[1]
+    app.ask("/api/edit", {"id": f"judo@{MON}", "happened": False, "cancelled": True})
+    assert [e for e in before if e not in sent(app)[1]] == [e for e in before if e[2] == "judo" and e[0] < TUE] != []
+
+
+def test_the_first_time_it_says_how_to_set_it_up_and_later_keeps_that_folded(app):
+    page = app.open()
+    app.pick("Send to Calendar")
+    get = page.get_by_role("link", name="Get the Shortcut")
+    expect(get).to_be_visible()
+    assert page.evaluate("async url => (await fetch(url)).arrayBuffer().then(b => new TextDecoder().decode(b.slice(0, 4)))", get.get_attribute("href")) == "AEA1"  # signed: iPhones refuse any other
+    send = page.get_by_role("link", name="Send", exact=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert send.bounding_box()["height"] >= 44
+    send.evaluate("a => a.addEventListener('click', e => e.preventDefault())")  # there's no Shortcuts app here
+    send.click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    app.pick("Send to Calendar")
+    expect(send).to_be_visible()
+    expect(get).to_be_hidden()
+    page.get_by_text("Set it up").click()
+    expect(get).to_be_visible()
 
 
 # ---- What happened, for when something goes wrong
