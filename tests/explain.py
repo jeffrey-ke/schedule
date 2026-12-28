@@ -8,9 +8,11 @@ Why something moved: it plans that change again, once as it was and once with th
 the rules (plan_rules.py), or it costs more. Needs what the tests need (README).
 """
 import json
+import pathlib
 import sys
 import tomllib
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import conftest
 from conftest import phone
 from plan_rules import broken_rules, cost
