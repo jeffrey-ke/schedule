@@ -18,7 +18,7 @@ import pytest
 from playwright import sync_api
 
 import conftest
-from solve import clock as minutes_at
+from solve import clock as minutes_at, fmt
 
 expect = sync_api.expect
 
@@ -456,6 +456,46 @@ def test_the_current_event_can_be_dragged_when_it_began_at_another_time(app):
     app.saves(lambda: app.drag(("Mon", "10:00"), ("Mon", "19:00"), GRAB))  # you haven't even left yet
     work = app.entry("work", MON)
     assert (work["start"], work["started"], work["pinned"]) == (f"{MON} 17:00", False, True)
+
+
+ODD = ERRAND.replace("12-19 15:00", "12-20 13:07")  # as when the plan was made at such a minute
+
+
+@pytest.mark.parametrize("to, lands", [("13:17", "13:15"), ("14:07", "14:05"), ("12:57", "13:00"), ("12:07", "12:10")])
+def test_an_event_at_an_odd_minute_is_dragged_to_a_round_time(app, to, lands):
+    app.open(toml=WEEK + ODD)
+    app.saves(lambda: app.drag(("Sun", "13:07"), ("Sun", to), GRAB))
+    assert app.span("errand", "2026-12-20") == (f"2026-12-20 {lands}", fmt(minutes_at(f"2026-12-20 {lands}") + 30))
+
+
+def test_an_event_at_an_odd_minute_stays_there_if_its_put_back(app):
+    page = app.open(toml=WEEK + ODD)
+    before = app.state()["entries"]
+    x, y = app.at("Sun", "13:24")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, app.at("Sun", "15:00")[1], steps=3)
+    page.mouse.move(x, y, steps=3)
+    page.mouse.up()
+    page.wait_for_timeout(300)  # it may or may not save something
+    app.settle()
+    assert app.state()["entries"] == before
+    expect(app.event("errand", "Sun")).to_contain_text("1:07pm")
+
+
+@pytest.mark.parametrize("edge, at, to, says", [
+    ("bottom", "13:37", "14:37", ["Shift 2:05pm – 2:35pm", "Lengthen 1:07pm – 2:35pm"]),
+    ("top", "13:07", "12:07", ["Shift 12:10pm – 12:40pm", "Lengthen 12:10pm – 1:37pm"]),
+])
+def test_an_edge_at_an_odd_minute_is_dragged_to_a_round_time(app, edge, at, to, says):
+    app.open(toml=WEEK + ODD)
+    assert app.drag_edge(edge, "Sun", at, to) == says
+
+
+def test_the_ideal_week_is_dragged_to_round_times_too(app):
+    app.open("/desiderata", WEEK.replace("Sat 09:00", "Sat 09:07"))
+    app.saves(lambda: app.drag(("Sat", "09:07"), ("Sat", "11:07"), GRAB))
+    assert app.want("tidying")["when"] == ["Sat 11:05"]
 
 
 def test_nothing_can_be_dragged_into_the_past(app):
