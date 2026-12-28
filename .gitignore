@@ -7,3 +7,5 @@ __pycache__/
 desiderata*.toml
 live*.toml
 schedule report*
+# what Finder leaves in a folder you open
+.DS_Store
