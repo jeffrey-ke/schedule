@@ -31,7 +31,7 @@ for (const name of ["index.html", "desiderata.html"]) {
     html = html.replaceAll(what, to);
   };
   swap('<link rel="icon" href="data:,">', HOME);
-  swap("https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js", "fullcalendar.js");
+  swap("https://cdn.jsdelivr.net/npm/fullcalendar@6.1.22/index.global.min.js", "fullcalendar.js");
   swap('<script src="/static/common.js">', '<script src="page.js"></script>\n<script src="/static/common.js">');
   swap("/static/", "");
   swap('href="/desiderata"', 'href="desiderata.html"');

@@ -24,7 +24,7 @@ expect = sync_api.expect
 
 TESTS = pathlib.Path(__file__).parent
 WEEK = (TESTS / "fixtures" / "option-a.toml").read_text()
-FULLCALENDAR = TESTS / "fixtures" / "fullcalendar-6.1.15.min.js"
+FULLCALENDAR = TESTS / "fixtures" / "fullcalendar-6.1.22.min.js"
 GOLDEN = TESTS / "golden" / "browser"
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MON, TUE, WED, THU = "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"
@@ -290,8 +290,17 @@ def test_one_event_is_current_until_you_leave_for_the_next(app):
 
 def test_a_line_shows_what_time_it_is(app):
     page = app.open()
-    line = lambda: page.locator(".fc-timegrid-now-indicator-line").bounding_box()["y"]
-    assert abs(line() - app.at("Mon", "16:00")[1]) < 2
+    line = page.locator(".fc-timegrid-now-indicator-line")
+    assert abs(line.bounding_box()["y"] - app.at("Mon", "16:00")[1]) < 2
+
+
+def test_the_line_is_at_the_right_time_as_soon_as_you_look_again(app):
+    """A phone that's asleep stops the page's timers, so the line can't count on them."""
+    page = app.open()
+    for date, day, time in [(MON, "Mon", "17:30"), (TUE, "Tue", "09:15")]:
+        app.wait_until(f"{date} {time}")
+        line, (x, y) = page.locator(".fc-timegrid-now-indicator-line").bounding_box(), app.at(day, time)
+        assert abs(line["y"] - y) < 2 and line["x"] < x < line["x"] + line["width"]
 
 
 def test_doing_it_later_plans_it_after_the_time_it_is(app):
