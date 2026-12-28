@@ -354,7 +354,7 @@ function build() {
     firstDay: 1, allDaySlot: false, height: "100%",
     titleFormat: ({ start, end }) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
       .formatRange(start.marker, end.marker - DAY_START * 60000 - 1),  // the last column runs into the next date; don't name it
-    ...hours, snapDuration: "00:05:00",
+    ...hours, snapDuration: STEP,
     slotLabelFormat: time, eventTimeFormat: time,
     customButtons: { now: { text: "Now", hint: "Go to the current event", click: goNow } },
     headerToolbar: { left: "title", center: "", right: "prev,now,next" },

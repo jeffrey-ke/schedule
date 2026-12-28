@@ -81,7 +81,7 @@ function build() {
   calendar = new FullCalendar.Calendar($("cal"), {
     initialView: view(), initialDate: toDate(MONDAY), headerToolbar: false, dayHeaderFormat: { weekday: "short" },
     firstDay: 1, allDaySlot: false, height: "100%",
-    ...hours, snapDuration: "00:05:00",
+    ...hours, snapDuration: STEP,
     slotLabelFormat: time, eventTimeFormat: time,
     slotEventOverlap: false,  // two wants at the same time sit side by side
     editable: true, eventResizableFromStart: true, longPressDelay: HOLD,

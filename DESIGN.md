@@ -84,7 +84,7 @@ Reading, every minute      run("/api/state") -> extend (only when a day comes wi
 - A one-off beyond the horizon has no entry, and is shown from `desiderata.toml`. Changing it gives it one, which the solver then keeps.
 - `extend` adds new days and touches nothing else, so just looking at the page never moves anything.
 - Each column runs from 6am to 6am. Use `column()` when turning a time into the date it's drawn under.
-- FullCalendar is told to measure drags from the pointer through its internals (`common.js`), and how fingers hold and grab edges (`handheld.js`); check
+- FullCalendar is told to measure drags from the pointer, and to land on round times (`STEP`), through its internals (`common.js`), and how fingers hold and grab edges (`handheld.js`); check
   those when upgrading it.
 - FullCalendar moves the red line itself, by its own timer. A sleeping phone stops that, so it has to look at the clock again when you come back:
   6.1.15 didn't, and the line stayed hours behind the rest of the page.

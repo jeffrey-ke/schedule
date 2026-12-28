@@ -55,7 +55,7 @@ in the files. There are 16: with more names than that, some share. Red always me
 - **Now**, between the arrows, brings the current event into view.
 - **Drag** an event that hasn't started to say where you want it that day. The solver aims for there, but it can still shift, shorten or
   drop it for something more important, right away if the spot is taken. Drag the current event if it began at another time, or hasn't
-  begun yet.
+  begun yet. What you drag, an edge too, lands on a multiple of 5 minutes, also if it was at 3:07.
 - **Pin** (📌 in its corner) keeps an event exactly where it is, whatever else needs the time, and wherever you then drag it. To put one
   where something more important already is, pin it first. **Unpin** lets it move again.
   - An event that never moves starts out pinned, shown by a small gray pin. **Unpin** it for one day, and that day it can move up to 3

@@ -23,11 +23,25 @@ const time = { hour: "numeric", minute: "2-digit", omitZeroMinute: true, meridie
 // Each column runs from 6am to 6am, so a late night stays in one piece: 1am on Tuesday is at the bottom of Monday.
 const DAY_START = 6 * 60;
 const hours = { slotMinTime: "06:00:00", slotMaxTime: "30:00:00", scrollTime: "07:00:00", scrollTimeReset: false };
+const STEP = 5 * 60000;  // what's dragged lands on a multiple of this (snapDuration)
 // Hold an event anywhere and it moves by as much as the pointer does. FullCalendar measures from the event's middle, and has no option for it.
 const dragging = FullCalendar.globalPlugins.find(p => p.componentInteractions.length);
 dragging.componentInteractions = dragging.componentInteractions.map(Interaction => class extends Interaction {
   static moves = !!Interaction.SELECTOR;  // the one for whole events, not edges or empty space
-  constructor(settings) { super({ ...settings, useEventCenter: false }); }
+  constructor(settings) {
+    super({ ...settings, useEventCenter: false });
+    // An event at 3:07 would go to 3:12, 3:17...: it moves by whole steps. So where the pointer is counts as up to 4 minutes nearer to where it began.
+    const hits = this.hitDragging, find = hits?.queryHitForOffset;
+    if (find) hits.queryHitForOffset = (...at) => {
+      const hit = find.apply(hits, at), from = hits.initialHit?.dateSpan.range.start, event = this.eventRange?.instance.range;
+      if (!hit || !from || !event) return hit;  // where it begins, or empty space
+      const { range } = hit.dateSpan, by = range.start - from;
+      const edge = this.dragging.pointer.subjectEl.matches(".fc-event-resizer-end") ? event.end : event.start;
+      const to = (by > 0 ? Math.floor : Math.ceil)((+edge + by) / STEP) * STEP;
+      if (by) hit.dateSpan.range = { ...range, start: new Date(+from + to - edge) };
+      return hit;
+    };
+  }
 });
 const column = s => addMin(s, -DAY_START);  // a time on the date whose column it's in
 
