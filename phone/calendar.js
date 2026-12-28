@@ -16,18 +16,27 @@ const HTML = `<dialog id="calendar">
     and leaves your other events alone. Send again after changes: it doesn't follow by itself.</p>
   <details><summary>Set it up (once)</summary><ol>
     <li>In the Calendar app, add a calendar for this, such as Schedule.</li>
-    <li><a href="Send-Schedule.shortcut" target="_blank">Get the Shortcut</a>, add it, and choose that calendar when it asks.</li>
+    <li><button>Get the Shortcut</button><br>Choose Shortcuts if it's there. If not, Save to Files, then tap it in the Files app.
+      Add it, and choose that calendar when it asks.</li>
     <li>In Settings, Apps, Shortcuts, Advanced, turn on Allow Deleting Large Amounts of Data: it replaces two weeks of events at a time.</li>
     <li>Come back here and tap Send. Allow what it asks for.</li></ol></details>
+  <p role="alert"></p>
   <a class="button" style="display: inline-block; margin-top: 12px; padding: 11px 18px; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 600; text-decoration: none">Send</a> <button>Close</button></dialog>`;
+
+async function shortcut() {  // by the share sheet: in an app on the Home Screen, a link to it shows the file as text
+  const file = await (await fetch("Send-Schedule.shortcut")).blob();
+  await phone.give([new File([file], "Send-Schedule.shortcut", { type: "application/octet-stream" })]);
+}
 
 export function send(state) {
   document.body.insertAdjacentHTML("beforeend", HTML);
-  const dialog = document.getElementById("calendar"), go = dialog.querySelector(".button");
+  const dialog = document.getElementById("calendar"), go = dialog.querySelector(".button"), [get, close] = dialog.querySelectorAll("button");
+  const say = text => { dialog.querySelector("[role=alert]").textContent = text; };
   dialog.querySelector("details").open = !localStorage.sent;
   go.href = `shortcuts://run-shortcut?name=Send-Schedule&input=text&text=${encodeURIComponent(text(state))}`;  // a real link: iOS follows one you tap
   go.onclick = () => { localStorage.sent = "yes"; dialog.close(); };
-  dialog.querySelector("button").onclick = () => dialog.close();
+  get.onclick = () => { say(""); shortcut().catch(e => say(`That didn't work: ${e.message}`)); };
+  close.onclick = () => dialog.close();
   dialog.onclose = () => dialog.remove();
   dialog.showModal();
 }

@@ -400,9 +400,8 @@ def test_what_doesnt_happen_isnt_sent(app):
 def test_the_first_time_it_says_how_to_set_it_up_and_later_keeps_that_folded(app):
     page = app.open()
     app.pick("Send to Calendar")
-    get = page.get_by_role("link", name="Get the Shortcut")
+    get = page.get_by_role("button", name="Get the Shortcut")
     expect(get).to_be_visible()
-    assert page.evaluate("async url => (await fetch(url)).arrayBuffer().then(b => new TextDecoder().decode(b.slice(0, 4)))", get.get_attribute("href")) == "AEA1"  # signed: iPhones refuse any other
     send = page.get_by_role("link", name="Send", exact=True)
     page.set_viewport_size({"width": 390, "height": 844})
     assert send.bounding_box()["height"] >= 44
@@ -414,6 +413,21 @@ def test_the_first_time_it_says_how_to_set_it_up_and_later_keeps_that_folded(app
     expect(get).to_be_hidden()
     page.get_by_text("Set it up").click()
     expect(get).to_be_visible()
+
+
+def test_the_shortcut_goes_through_the_share_sheet(app):
+    """A link to it shows the file as text in an app on the Home Screen."""
+    page = app.open()
+    page.evaluate("""() => { navigator.canShare = () => true; navigator.share = async ({ files: [file] }) => {
+        window.shared = [file.name, new TextDecoder().decode((await file.arrayBuffer()).slice(0, 4))]; } }""")
+    app.pick("Send to Calendar")
+    get = page.get_by_role("button", name="Get the Shortcut")
+    get.click()
+    page.wait_for_function("!!window.shared")
+    assert page.evaluate("window.shared") == ["Send-Schedule.shortcut", "AEA1"]  # signed: iPhones refuse any other
+    page.evaluate("() => { navigator.share = async () => { throw new Error('no room'); } }")
+    get.click()
+    expect(page.get_by_role("dialog")).to_contain_text("That didn't work: no room")
 
 
 # ---- What happened, for when something goes wrong
